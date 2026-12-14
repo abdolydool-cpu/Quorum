@@ -9,68 +9,56 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the user."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "email": {
           "type": "string",
           "format": "email",
           "minLength": 3,
-          "maxLength": 254,
-          "description": "Verified Google account email."
+          "maxLength": 254
         },
         "displayName": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80,
-          "description": "User display name shown in calls and chats."
+          "maxLength": 80
         },
         "photoURL": {
           "type": "string",
-          "maxLength": 500,
-          "description": "Optional avatar URL."
+          "maxLength": 500
         },
         "role": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 60,
-          "description": "Workspace role or title."
+          "maxLength": 60
         },
         "department": {
           "type": "string",
-          "maxLength": 60,
-          "description": "Cohort, department, or team name."
+          "maxLength": 60
         },
         "bio": {
           "type": "string",
-          "maxLength": 280,
-          "description": "Short profile biography."
+          "maxLength": 280
         },
         "status": {
           "type": "string",
-          "enum": ["available", "in-class", "busy", "away"],
-          "description": "Current presence status."
+          "enum": ["available", "in-class", "busy", "away"]
         },
         "peerId": {
           "type": "string",
           "minLength": 3,
           "maxLength": 80,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Stable PeerJS identifier for WebRTC calls and data."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "notificationsEnabled": {
-          "type": "boolean",
-          "description": "Whether class reminder alerts are enabled."
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server creation timestamp."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server last update timestamp."
+          "format": "date-time"
         }
       },
       "required": [
@@ -82,6 +70,57 @@
         "peerId",
         "notificationsEnabled",
         "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectoryEntry": {
+      "title": "DirectoryEntry",
+      "description": "Non-enumerable exact-email-hash routing record mapping a hashed email to a PeerJS ID.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "emailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "peerId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "emailHash",
+        "peerId",
+        "displayName",
+        "role",
+        "photoURL",
         "updatedAt"
       ]
     },
@@ -107,6 +146,10 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
         "role": {
           "type": "string",
           "maxLength": 60
@@ -131,6 +174,7 @@
         "ownerId",
         "peerId",
         "name",
+        "email",
         "favorite",
         "createdAt",
         "updatedAt"
@@ -267,12 +311,111 @@
         "text",
         "createdAt"
       ]
+    },
+    "WhiteboardDoc": {
+      "title": "WhiteboardDoc",
+      "description": "Saved whiteboard document metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "createdAt", "updatedAt"]
+    },
+    "WhiteboardElementDoc": {
+      "title": "WhiteboardElementDoc",
+      "description": "Individual vector stroke, shape, or text element on a whiteboard.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "boardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["pen", "highlighter", "line", "rect", "circle", "text"]
+        },
+        "color": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24
+        },
+        "strokeWidth": {
+          "type": "number"
+        },
+        "points": {
+          "type": "array"
+        },
+        "x1": {
+          "type": "number"
+        },
+        "y1": {
+          "type": "number"
+        },
+        "x2": {
+          "type": "number"
+        },
+        "y2": {
+          "type": "number"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "boardId",
+        "kind",
+        "color",
+        "strokeWidth",
+        "points",
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "text",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user profile and PeerJS identity owned by userId."
+    },
+    "/emailDirectory/{emailHash}": {
+      "schema": { "$ref": "#/entities/DirectoryEntry" },
+      "description": "Non-enumerable exact SHA-256 email-hash lookup mapping to a user's PeerJS ID."
     },
     "/users/{userId}/contacts/{contactId}": {
       "schema": { "$ref": "#/entities/PeerContact" },
@@ -285,6 +428,14 @@
     "/users/{userId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatRecord" },
       "description": "Chat text and file-transfer metadata history belonging to userId."
+    },
+    "/users/{userId}/whiteboards/{boardId}": {
+      "schema": { "$ref": "#/entities/WhiteboardDoc" },
+      "description": "Whiteboards belonging to userId."
+    },
+    "/users/{userId}/whiteboards/{boardId}/elements/{elementId}": {
+      "schema": { "$ref": "#/entities/WhiteboardElementDoc" },
+      "description": "Vector strokes and shapes for a whiteboard belonging to userId."
     }
   }
 }

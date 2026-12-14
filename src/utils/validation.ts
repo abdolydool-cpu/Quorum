@@ -1,6 +1,8 @@
-import type { UserStatus } from '../types/workspace';
+import type { UserStatus, WhiteboardPoint } from '../types/workspace';
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+export const FOUR_DIGIT_CODE_PATTERN = /^\d{4}$/;
+export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const FIELD_LIMITS = {
   uidMax: 128,
@@ -28,6 +30,9 @@ export const FIELD_LIMITS = {
   fileNameMax: 160,
   mimeTypeMax: 100,
   maxFileSizeBytes: 104857600,
+  whiteboardTitleMax: 100,
+  whiteboardTextMax: 500,
+  whiteboardMaxPoints: 350,
 } as const;
 
 export const VALID_STATUSES: ReadonlyArray<UserStatus> = [
@@ -41,13 +46,25 @@ export function clampString(value: string, maxLength: number): string {
   return value.trim().slice(0, maxLength);
 }
 
+export function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase().slice(0, FIELD_LIMITS.emailMax);
+}
+
+export function isValidEmailFormat(email: string): boolean {
+  const normalized = normalizeEmail(email);
+  return (
+    normalized.length >= 3 &&
+    normalized.length <= FIELD_LIMITS.emailMax &&
+    EMAIL_PATTERN.test(normalized)
+  );
+}
+
 export function sanitizePeerId(raw: string): string {
-  const cleaned = raw
+  return raw
     .trim()
     .replace(/[^a-zA-Z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, FIELD_LIMITS.peerIdMax);
-  return cleaned;
 }
 
 export function isValidPeerId(value: string): boolean {
@@ -56,6 +73,46 @@ export function isValidPeerId(value: string): boolean {
     value.length <= FIELD_LIMITS.peerIdMax &&
     ID_PATTERN.test(value)
   );
+}
+
+export function isFourDigitCode(value: string): boolean {
+  return FOUR_DIGIT_CODE_PATTERN.test(value.trim());
+}
+
+export function isValidPhotoUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > FIELD_LIMITS.photoUrlMax) return false;
+  if (trimmed.startsWith('./avatars/') || trimmed.startsWith('/avatars/')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function downsamplePoints(
+  points: WhiteboardPoint[],
+  maxCount: number = FIELD_LIMITS.whiteboardMaxPoints
+): WhiteboardPoint[] {
+  if (points.length <= maxCount) {
+    return points.map((p) => ({
+      x: Math.round(p.x * 100) / 100,
+      y: Math.round(p.y * 100) / 100,
+    }));
+  }
+  const result: WhiteboardPoint[] = [];
+  const step = (points.length - 1) / (maxCount - 1);
+  for (let i = 0; i < maxCount; i += 1) {
+    const idx = Math.min(points.length - 1, Math.round(i * step));
+    const pt = points[idx];
+    result.push({
+      x: Math.round(pt.x * 100) / 100,
+      y: Math.round(pt.y * 100) / 100,
+    });
+  }
+  return result;
 }
 
 export interface ProfileFormInput {
@@ -84,7 +141,7 @@ export function validateProfileForm(input: ProfileFormInput): ValidationResult<P
     return { ok: false, error: 'Role or title is required.' };
   }
 
-  const peerId = input.peerId.trim();
+  const peerId = sanitizePeerId(input.peerId);
   if (!isValidPeerId(peerId)) {
     return {
       ok: false,
@@ -110,22 +167,28 @@ export function validateProfileForm(input: ProfileFormInput): ValidationResult<P
 export interface ContactFormInput {
   peerId: string;
   name: string;
+  email: string;
   role: string;
   notes: string;
 }
 
 export function validateContactForm(input: ContactFormInput): ValidationResult<ContactFormInput> {
-  const peerId = input.peerId.trim();
+  const peerId = sanitizePeerId(input.peerId);
   if (!isValidPeerId(peerId)) {
     return {
       ok: false,
-      error: 'PeerJS ID must be 3–80 characters (letters, numbers, hyphens, underscores).',
+      error: 'Peer ID must be 3–80 characters (letters, numbers, hyphens, underscores).',
     };
   }
 
   const name = clampString(input.name, FIELD_LIMITS.contactNameMax);
   if (name.length < 1) {
-    return { ok: false, error: 'Contact name is required.' };
+    return { ok: false, error: 'Display name is required.' };
+  }
+
+  const email = normalizeEmail(input.email || '');
+  if (email.length > 0 && !isValidEmailFormat(email)) {
+    return { ok: false, error: 'Enter a valid email address or leave email blank.' };
   }
 
   return {
@@ -133,6 +196,7 @@ export function validateContactForm(input: ContactFormInput): ValidationResult<C
     sanitized: {
       peerId,
       name,
+      email,
       role: clampString(input.role, FIELD_LIMITS.roleMax) || 'Participant',
       notes: clampString(input.notes, FIELD_LIMITS.notesMax),
     },
@@ -195,7 +259,7 @@ export function validateClassForm(input: ClassFormInput): ValidationResult<Class
     };
   }
 
-  const peerRoomId = input.peerRoomId.trim();
+  const peerRoomId = sanitizePeerId(input.peerRoomId);
   if (!isValidPeerId(peerRoomId)) {
     return {
       ok: false,
@@ -216,4 +280,12 @@ export function validateClassForm(input: ClassFormInput): ValidationResult<Class
       description: clampString(input.description, FIELD_LIMITS.descriptionMax),
     },
   };
+}
+
+export function validateWhiteboardTitle(raw: string): ValidationResult<string> {
+  const title = clampString(raw, FIELD_LIMITS.whiteboardTitleMax);
+  if (title.length < 1) {
+    return { ok: false, error: 'Board title is required.' };
+  }
+  return { ok: true, sanitized: title };
 }

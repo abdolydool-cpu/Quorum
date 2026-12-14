@@ -19,4 +19,4 @@ To build for GitHub Pages (`./dist` uses relative `./` asset paths):
 ```bash
 npm run build
 ```
-Push to `main` to deploy automatically with `.github/workflows/deploy.yml`.
+In your repository's **Settings → Pages**, set **Source** to **GitHub Actions** (the repo must be public on a free plan), then push to `main` to deploy automatically with `.github/workflows/deploy.yml`.

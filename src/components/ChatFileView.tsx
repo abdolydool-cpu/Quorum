@@ -48,7 +48,6 @@ export function ChatFileView({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Merge contacts + any ad-hoc active peer connections
   const peerList = (() => {
     const map = new Map<string, { peerId: string; name: string; role: string; connected: boolean }>();
     contacts.forEach((c) => {
@@ -120,22 +119,22 @@ export function ChatFileView({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[620px]">
-      {/* Left Peer Conversation List */}
-      <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col">
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="font-display text-sm font-semibold text-slate-900">Direct Channels</h2>
-          <span className="text-xs font-mono text-slate-500 tabular-nums">
-            {peerList.length} peers
+    <div className="bg-white border border-[#E4E8F0] rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[620px]">
+      {/* Left Conversation List */}
+      <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[#E4E8F0] flex flex-col">
+        <div className="px-4 py-3.5 border-b border-[#E4E8F0] flex items-center justify-between">
+          <h1 className="font-display text-sm font-semibold text-[#131619]">Team Chat</h1>
+          <span className="text-xs font-mono text-[#5B6472] tabular-nums">
+            {peerList.length}
           </span>
         </div>
 
         {peerList.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-500">
-            Add a PeerJS user in Connections to start chatting and transferring files.
+          <div className="p-6 text-center text-xs text-[#5B6472]">
+            Add a contact in Contacts to message or transfer files.
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 overflow-y-auto max-h-60 lg:max-h-[560px]">
+          <div className="divide-y divide-[#EEF1F6] overflow-y-auto max-h-60 lg:max-h-[560px]">
             {peerList.map((peer) => {
               const isSelected = peer.peerId === activePeerId;
               const thread = messagesByPeer[peer.peerId] || [];
@@ -145,27 +144,27 @@ export function ChatFileView({
                   key={peer.peerId}
                   type="button"
                   onClick={() => onSelectPeer(peer.peerId)}
-                  className={`w-full text-left p-4 transition-colors cursor-pointer ${
-                    isSelected ? 'bg-indigo-50/70' : 'hover:bg-slate-50'
+                  className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer ${
+                    isSelected ? 'bg-[#EBF3FF]' : 'hover:bg-[#F9FBFD]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-slate-900 truncate">
+                    <span className="text-sm font-semibold text-[#131619] truncate">
                       {peer.name}
                     </span>
                     <span
                       className={`text-xs font-medium shrink-0 ${
-                        peer.connected ? 'text-emerald-700' : 'text-slate-400'
+                        peer.connected ? 'text-emerald-700' : 'text-[#7A8494]'
                       }`}
                     >
-                      {peer.connected ? 'Connected' : 'Offline'}
+                      {peer.connected ? 'Online' : 'Offline'}
                     </span>
                   </div>
-                  <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
+                  <p className="text-xs font-mono text-[#5B6472] truncate mt-0.5">
                     {peer.peerId}
                   </p>
                   {lastMsg && (
-                    <p className="text-xs text-slate-600 truncate mt-1.5">{lastMsg.text}</p>
+                    <p className="text-xs text-[#5B6472] truncate mt-1">{lastMsg.text}</p>
                   )}
                 </button>
               );
@@ -174,7 +173,7 @@ export function ChatFileView({
         )}
       </aside>
 
-      {/* Right Chat & File Transfer Stage */}
+      {/* Right Chat Stage */}
       <section
         className="lg:col-span-8 flex flex-col relative"
         onDragOver={(e) => {
@@ -191,33 +190,25 @@ export function ChatFileView({
         }}
       >
         {isDragging && (
-          <div className="absolute inset-0 z-20 bg-indigo-50/90 border-2 border-dashed border-indigo-500 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
-            <UploadCloud className="w-8 h-8 text-indigo-600 mb-2" />
-            <p className="text-sm font-semibold text-indigo-900">
-              Drop files or images to send directly via PeerJS
-            </p>
+          <div className="absolute inset-0 z-20 bg-[#EBF3FF]/90 border-2 border-dashed border-[#0B5CFF] flex flex-col items-center justify-center p-6 text-center pointer-events-none">
+            <UploadCloud className="w-8 h-8 text-[#0B5CFF] mb-2" />
+            <p className="text-sm font-semibold text-[#131619]">Drop files or images to send</p>
           </div>
         )}
 
         {activePeer ? (
           <>
-            {/* Conversation Header */}
-            <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="px-5 py-3.5 border-b border-[#E4E8F0] flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 truncate">
+                  <h2 className="font-display text-sm font-semibold text-[#131619] truncate">
                     {activePeer.name}
-                  </h3>
-                  <span className="text-xs text-slate-400">·</span>
-                  <span className="text-xs font-mono text-slate-500 truncate">
+                  </h2>
+                  <span className="text-xs text-[#9AA4B2]">·</span>
+                  <span className="text-xs font-mono text-[#5B6472] truncate">
                     {activePeer.peerId}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500">
-                  {activePeer.connected
-                    ? 'WebRTC data channel active · Ready for text, images & files'
-                    : 'Peer channel idle · Connect to stream live'}
-                </p>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
@@ -230,16 +221,16 @@ export function ChatFileView({
                         role: activePeer.role,
                       })
                     }
-                    className="px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-medium text-[#0B5CFF] bg-[#EBF3FF] hover:bg-[#DCEAFE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Connect Peer
+                    Connect
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => onStartCall(activePeer.peerId, false)}
                   aria-label={`Start audio call with ${activePeer.name}`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#131619] bg-[#F3F5F8] hover:bg-[#E7EBF2] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <PhoneCall className="w-3.5 h-3.5" />
                   <span>Audio</span>
@@ -248,23 +239,19 @@ export function ChatFileView({
                   type="button"
                   onClick={() => onStartCall(activePeer.peerId, true)}
                   aria-label={`Start video call with ${activePeer.name}`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Video className="w-3.5 h-3.5" />
-                  <span>Video Call</span>
+                  <span>Meet</span>
                 </button>
               </div>
             </div>
 
-            {/* Message Stream */}
-            <div className="flex-1 p-5 space-y-4 overflow-y-auto max-h-[420px] bg-slate-50/40">
+            <div className="flex-1 p-5 space-y-4 overflow-y-auto max-h-[430px] bg-[#FAFBFD]">
               {messages.length === 0 ? (
                 <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6">
-                  <p className="text-sm font-medium text-slate-700">
-                    Start a direct conversation with {activePeer.name}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                    Send text messages, paste screenshots, or drag and drop files of any format over PeerJS.
+                  <p className="text-sm font-medium text-[#5B6472]">
+                    No messages with {activePeer.name} yet.
                   </p>
                 </div>
               ) : (
@@ -280,8 +267,8 @@ export function ChatFileView({
                       key={msg.id}
                       className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
                     >
-                      <div className="flex items-center gap-2 mb-1 text-xs text-slate-500">
-                        <span className="font-medium text-slate-700">{msg.senderName}</span>
+                      <div className="flex items-center gap-2 mb-1 text-xs text-[#5B6472]">
+                        <span className="font-medium text-[#131619]">{msg.senderName}</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums">{timeStr}</span>
                       </div>
@@ -289,8 +276,8 @@ export function ChatFileView({
                       <div
                         className={`max-w-md rounded-xl px-4 py-2.5 text-sm border ${
                           isSelf
-                            ? 'bg-indigo-600 text-white border-indigo-600'
-                            : 'bg-white text-slate-900 border-slate-200'
+                            ? 'bg-[#0B5CFF] text-white border-[#0B5CFF]'
+                            : 'bg-white text-[#131619] border-[#E4E8F0]'
                         }`}
                       >
                         {msg.kind === 'text' && (
@@ -328,11 +315,11 @@ export function ChatFileView({
                                 href={msg.downloadUrl}
                                 download={msg.fileName || 'image'}
                                 className={`inline-flex items-center gap-1.5 text-xs font-medium underline ${
-                                  isSelf ? 'text-indigo-100' : 'text-indigo-700'
+                                  isSelf ? 'text-blue-100' : 'text-[#0B5CFF]'
                                 }`}
                               >
                                 <Download className="w-3.5 h-3.5" />
-                                <span>Download image</span>
+                                <span>Download</span>
                               </a>
                             )}
                           </div>
@@ -342,7 +329,7 @@ export function ChatFileView({
                           <div className="flex items-center gap-3">
                             <div
                               className={`p-2 rounded-lg shrink-0 ${
-                                isSelf ? 'bg-indigo-500/50' : 'bg-slate-100 text-slate-700'
+                                isSelf ? 'bg-white/15' : 'bg-[#F3F5F8] text-[#131619]'
                               }`}
                             >
                               <FileText className="w-5 h-5" />
@@ -351,7 +338,7 @@ export function ChatFileView({
                               <p className="text-sm font-medium truncate">{msg.fileName}</p>
                               <p
                                 className={`text-xs font-mono tabular-nums ${
-                                  isSelf ? 'text-indigo-100' : 'text-slate-500'
+                                  isSelf ? 'text-blue-100' : 'text-[#5B6472]'
                                 }`}
                               >
                                 {formatBytes(msg.fileSize)} · {msg.mimeType || 'File'}
@@ -365,7 +352,7 @@ export function ChatFileView({
                                 className={`p-2 rounded-lg transition-colors shrink-0 ${
                                   isSelf
                                     ? 'bg-white/15 hover:bg-white/25 text-white'
-                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+                                    : 'bg-[#F3F5F8] hover:bg-[#E7EBF2] text-[#131619]'
                                 }`}
                               >
                                 <Download className="w-4 h-4" />
@@ -381,8 +368,7 @@ export function ChatFileView({
               <div ref={streamEndRef} />
             </div>
 
-            {/* Composer */}
-            <form onSubmit={handleSendSubmit} className="p-4 border-t border-slate-200 bg-white space-y-2">
+            <form onSubmit={handleSendSubmit} className="p-4 border-t border-[#E4E8F0] bg-white space-y-2">
               {showEmojiPicker && (
                 <div className="flex items-center gap-1.5 pb-1">
                   {QUICK_REACTIONS.map((emoji) => (
@@ -390,7 +376,7 @@ export function ChatFileView({
                       key={emoji}
                       type="button"
                       onClick={() => setDraft((prev) => `${prev}${emoji}`)}
-                      className="px-2 py-1 text-sm bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
+                      className="px-2 py-1 text-sm bg-[#F3F5F8] hover:bg-[#E7EBF2] rounded-md cursor-pointer"
                     >
                       {emoji}
                     </button>
@@ -430,7 +416,7 @@ export function ChatFileView({
                   onClick={() => fileInputRef.current?.click()}
                   disabled={sendingFile}
                   aria-label="Attach file"
-                  className="p-2.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0 cursor-pointer"
+                  className="p-2.5 text-[#5B6472] hover:text-[#131619] hover:bg-[#F3F5F8] rounded-lg transition-colors shrink-0 cursor-pointer"
                 >
                   <Paperclip className="w-4 h-4" />
                 </button>
@@ -439,7 +425,7 @@ export function ChatFileView({
                   onClick={() => imageInputRef.current?.click()}
                   disabled={sendingFile}
                   aria-label="Attach image"
-                  className="p-2.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0 cursor-pointer"
+                  className="p-2.5 text-[#5B6472] hover:text-[#131619] hover:bg-[#F3F5F8] rounded-lg transition-colors shrink-0 cursor-pointer"
                 >
                   <ImageIcon className="w-4 h-4" />
                 </button>
@@ -447,7 +433,7 @@ export function ChatFileView({
                   type="button"
                   onClick={() => setShowEmojiPicker((v) => !v)}
                   aria-label="Toggle quick reactions"
-                  className="p-2.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0 cursor-pointer"
+                  className="p-2.5 text-[#5B6472] hover:text-[#131619] hover:bg-[#F3F5F8] rounded-lg transition-colors shrink-0 cursor-pointer"
                 >
                   <Smile className="w-4 h-4" />
                 </button>
@@ -464,19 +450,15 @@ export function ChatFileView({
                       handleSendSubmit(e);
                     }
                   }}
-                  placeholder={
-                    sendingFile
-                      ? 'Transferring file...'
-                      : 'Write a message, paste an image, or drop files...'
-                  }
-                  className="flex-1 min-w-0 px-3.5 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+                  placeholder={sendingFile ? 'Sending file...' : 'Write a message or drop files...'}
+                  className="flex-1 min-w-0 px-3.5 py-2 text-sm bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white resize-none"
                 />
 
                 <button
                   type="submit"
                   disabled={!draft.trim()}
                   aria-label="Send message"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                   <span>Send</span>
@@ -485,8 +467,8 @@ export function ChatFileView({
             </form>
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500">
-            Select or add a peer to open chat &amp; file transfer.
+          <div className="flex-1 flex items-center justify-center p-8 text-sm text-[#5B6472]">
+            Select a contact to start chatting.
           </div>
         )}
       </section>
@@ -496,27 +478,27 @@ export function ChatFileView({
           role="dialog"
           aria-modal="true"
           aria-label="Image preview"
-          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-6"
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-6"
           onClick={() => setLightboxImage(null)}
         >
           <div
-            className="relative max-w-4xl w-full bg-white rounded-xl overflow-hidden border border-slate-200"
+            className="relative max-w-4xl w-full bg-white rounded-2xl overflow-hidden border border-[#E4E8F0]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-sm font-medium text-slate-900 truncate">
+            <div className="px-4 py-3 border-b border-[#E4E8F0] flex items-center justify-between">
+              <span className="text-sm font-medium text-[#131619] truncate">
                 {lightboxImage.name}
               </span>
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
                 aria-label="Close image preview"
-                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer"
+                className="p-1.5 text-[#5B6472] hover:text-[#131619] rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 bg-slate-950 flex justify-center">
+            <div className="p-4 bg-[#131619] flex justify-center">
               <img
                 src={lightboxImage.url}
                 alt={lightboxImage.name}

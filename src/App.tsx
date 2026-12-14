@@ -1,103 +1,71 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { BellRing, Menu, PhoneIncoming, PhoneOff, Video, X } from 'lucide-react';
+import { BellRing, PhoneIncoming, PhoneOff, Video, X } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
 import {
   ackClassReminder,
   addContactRecord,
+  clearWhiteboardElements,
   createClassRecord,
+  createUserProfile,
+  createWhiteboardRecord,
   deleteClassRecord,
   deleteContactRecord,
-  ensureUserProfile,
+  deleteWhiteboardElement,
+  deleteWhiteboardRecord,
+  fetchUserProfile,
+  loadWhiteboardElements,
+  lookupUserByEmail,
   recordChatMetadata,
-  seedSampleWorkspaceForUser,
+  renameWhiteboardRecord,
+  saveWhiteboardElement,
   subscribeClasses,
   subscribeContacts,
+  subscribeWhiteboards,
   updateClassDetails,
   updateClassStatus,
   updateContactFavorite,
   updateUserProfile,
 } from './services/firestoreService';
-import {
-  createSeedClasses,
-  createSeedConnections,
-  createSeedContacts,
-  createSeedMessages,
-  DEMO_PROFILE,
-} from './data/seedData';
 import type {
   ClassStatus,
   PeerContact,
   ScheduledClass,
   UserProfile,
+  Whiteboard,
+  WhiteboardElement,
   WorkspaceView,
 } from './types/workspace';
 import { getDueReminders } from './utils/scheduling';
+import { extractJoinPeerIdFromUrl, type PeerWirePacket } from './utils/transfer';
 import { usePeerEngine } from './hooks/usePeerEngine';
-import { AuthGate } from './components/AuthGate';
-import { SidebarNav } from './components/SidebarNav';
+import { LoginScreen } from './components/LoginScreen';
+import { OnboardingProfileScreen } from './components/OnboardingProfileScreen';
+import { TopNav } from './components/TopNav';
 import { OverviewView } from './components/OverviewView';
 import { ConnectionsDashboard } from './components/ConnectionsDashboard';
 import { ChatFileView } from './components/ChatFileView';
 import { ScheduleView } from './components/ScheduleView';
 import { VideoCallView } from './components/VideoCallView';
+import { WhiteboardView } from './components/WhiteboardView';
 import { ProfileView } from './components/ProfileView';
 
-const DEMO_STORAGE_KEY = 'quorum_demo_workspace_v1';
-
-interface DemoPersistedState {
-  profile: UserProfile;
-  contacts: PeerContact[];
-  classes: ScheduledClass[];
-}
-
-function loadDemoState(): DemoPersistedState {
-  try {
-    const raw = localStorage.getItem(DEMO_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<DemoPersistedState>;
-      if (parsed.profile && Array.isArray(parsed.contacts) && Array.isArray(parsed.classes)) {
-        return {
-          profile: parsed.profile,
-          contacts: parsed.contacts,
-          classes: parsed.classes,
-        };
-      }
-    }
-  } catch {
-    // Ignore invalid storage
-  }
-  return {
-    profile: DEMO_PROFILE,
-    contacts: createSeedContacts(DEMO_PROFILE.uid),
-    classes: createSeedClasses(DEMO_PROFILE.uid),
-  };
-}
-
 export default function App() {
-  const autostart =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('autostart') === '1';
-
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(autostart);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const initialDemo = useMemo(() => loadDemoState(), []);
-  const initialDemoConnections = useMemo(() => createSeedConnections(), []);
-  const initialDemoMessages = useMemo(() => createSeedMessages(DEMO_PROFILE.uid), []);
-
-  const [profile, setProfile] = useState<UserProfile | null>(
-    autostart ? initialDemo.profile : null
-  );
-  const [contacts, setContacts] = useState<PeerContact[]>(
-    autostart ? initialDemo.contacts : []
-  );
-  const [classes, setClasses] = useState<ScheduledClass[]>(
-    autostart ? initialDemo.classes : []
-  );
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [contacts, setContacts] = useState<PeerContact[]>([]);
+  const [classes, setClasses] = useState<ScheduledClass[]>([]);
+  const [boards, setBoards] = useState<Whiteboard[]>([]);
+  const [boardsLoaded, setBoardsLoaded] = useState(false);
+  const [activeBoardId, setActiveBoardId] = useState<string | null>(null);
+  const [boardElements, setBoardElements] = useState<WhiteboardElement[]>([]);
+  const [loadingElements, setLoadingElements] = useState(false);
+  const [syncPeerId, setSyncPeerId] = useState<string>('all');
 
   const [activeView, setActiveView] = useState<WorkspaceView>('overview');
   const [selectedChatPeerId, setSelectedChatPeerId] = useState<string | null>(null);
@@ -113,55 +81,116 @@ export default function App() {
   );
 
   const notifiedClassIdsRef = useRef<Set<string>>(new Set());
+  const autoCreatedBoardRef = useRef(false);
+  const pendingJoinRef = useRef<string | null>(
+    typeof window !== 'undefined' ? extractJoinPeerIdFromUrl(window.location.search) : null
+  );
+  const activeBoardIdRef = useRef<string | null>(null);
+  const boardElementsRef = useRef<WhiteboardElement[]>([]);
+  const firebaseUserRef = useRef<User | null>(null);
 
-  // Persist demo changes to localStorage
-  useEffect(() => {
-    if (!isDemoMode || !profile) return;
-    try {
-      const payload: DemoPersistedState = { profile, contacts, classes };
-      localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [isDemoMode, profile, contacts, classes]);
+  activeBoardIdRef.current = activeBoardId;
+  boardElementsRef.current = boardElements;
+  firebaseUserRef.current = firebaseUser;
 
-  // Listen to Firebase Auth state
+  // Listen to Firebase Auth state (Google sign-in required)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (user) {
         setFirebaseUser(user);
-        setIsDemoMode(false);
+        setProfileLoading(true);
         try {
-          const loadedProfile = await ensureUserProfile(user);
+          const loadedProfile = await fetchUserProfile(user.uid);
           setProfile(loadedProfile);
         } catch (err) {
           setAuthError(
             err instanceof Error ? err.message : 'Unable to load your user profile.'
           );
+        } finally {
+          setProfileLoading(false);
         }
       } else {
         setFirebaseUser(null);
-        if (!isDemoMode) {
-          setProfile(null);
-          setContacts([]);
-          setClasses([]);
-        }
+        setProfile(null);
+        setProfileLoading(false);
+        setContacts([]);
+        setClasses([]);
+        setBoards([]);
+        setBoardsLoaded(false);
+        setActiveBoardId(null);
+        setBoardElements([]);
+        autoCreatedBoardRef.current = false;
       }
       setAuthReady(true);
     });
     return unsub;
-  }, [isDemoMode]);
+  }, []);
 
-  // Firestore real-time subscriptions when authenticated with Google
+  // Firestore real-time subscriptions once authenticated & onboarded
   useEffect(() => {
-    if (!authReady || !firebaseUser) return;
+    if (!authReady || !firebaseUser || !profile) return;
     const unsubContacts = subscribeContacts(firebaseUser.uid, setContacts);
     const unsubClasses = subscribeClasses(firebaseUser.uid, setClasses);
+    const unsubBoards = subscribeWhiteboards(firebaseUser.uid, (list) => {
+      setBoards(list);
+      setBoardsLoaded(true);
+    });
     return () => {
       unsubContacts();
       unsubClasses();
+      unsubBoards();
     };
-  }, [authReady, firebaseUser]);
+  }, [authReady, firebaseUser, profile]);
+
+  // Select first whiteboard automatically when available
+  useEffect(() => {
+    if (boards.length > 0 && (!activeBoardId || !boards.some((b) => b.id === activeBoardId))) {
+      setActiveBoardId(boards[0].id);
+    } else if (boards.length === 0) {
+      setActiveBoardId(null);
+      setBoardElements([]);
+    }
+  }, [boards, activeBoardId]);
+
+  // Auto-create an initial whiteboard once when opening Whiteboards with 0 boards
+  useEffect(() => {
+    if (
+      activeView === 'whiteboard' &&
+      firebaseUser &&
+      boardsLoaded &&
+      boards.length === 0 &&
+      !autoCreatedBoardRef.current
+    ) {
+      autoCreatedBoardRef.current = true;
+      void createWhiteboardRecord(firebaseUser.uid, 'Main Whiteboard').then((id) => {
+        setActiveBoardId(id);
+      });
+    }
+  }, [activeView, firebaseUser, boardsLoaded, boards.length]);
+
+  // Load vector elements for the selected board (bounded query)
+  useEffect(() => {
+    if (!firebaseUser || !activeBoardId) {
+      setBoardElements([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingElements(true);
+    void loadWhiteboardElements(firebaseUser.uid, activeBoardId)
+      .then((els) => {
+        if (!cancelled) {
+          setBoardElements(els);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingElements(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, activeBoardId]);
 
   // Live 1-second clock for class countdowns and reminder detection
   useEffect(() => {
@@ -174,7 +203,6 @@ export default function App() {
     return getDueReminders(classes, nowMs);
   }, [classes, nowMs, profile?.notificationsEnabled]);
 
-  // Fire browser desktop notification once per due class when permitted
   useEffect(() => {
     if (notificationPermission !== 'granted') return;
     dueReminders.forEach((cls) => {
@@ -192,57 +220,109 @@ export default function App() {
 
   const handlePersistMessageMetadata = useCallback(
     (msg: Parameters<typeof recordChatMetadata>[1]) => {
-      if (firebaseUser) {
-        void recordChatMetadata(firebaseUser.uid, msg);
+      if (firebaseUserRef.current) {
+        void recordChatMetadata(firebaseUserRef.current.uid, msg);
       }
     },
-    [firebaseUser]
+    []
   );
+
+  const handleIncomingWhiteboardPacket = useCallback((packet: PeerWirePacket) => {
+    const user = firebaseUserRef.current;
+    const boardId = activeBoardIdRef.current;
+
+    if (packet.type === 'wb-add' && packet.element) {
+      const incomingEl: WhiteboardElement = {
+        ...packet.element,
+        ownerId: user?.uid || packet.element.ownerId,
+        boardId: boardId || packet.element.boardId,
+      };
+      setBoardElements((prev) =>
+        prev.some((item) => item.id === incomingEl.id) ? prev : [...prev, incomingEl]
+      );
+      if (user && boardId) {
+        void saveWhiteboardElement(user.uid, boardId, incomingEl);
+      }
+      return;
+    }
+
+    if (packet.type === 'wb-remove' && packet.elementId) {
+      const targetId = packet.elementId;
+      setBoardElements((prev) => prev.filter((item) => item.id !== targetId));
+      if (user && boardId) {
+        void deleteWhiteboardElement(user.uid, boardId, targetId);
+      }
+      return;
+    }
+
+    if (packet.type === 'wb-clear') {
+      const ids = boardElementsRef.current.map((e) => e.id);
+      setBoardElements([]);
+      if (user && boardId && ids.length > 0) {
+        void clearWhiteboardElements(user.uid, boardId, ids);
+      }
+    }
+  }, []);
 
   const peerEngine = usePeerEngine({
     profile,
     contacts,
-    initialConnections: isDemoMode ? initialDemoConnections : [],
-    initialMessages: isDemoMode ? initialDemoMessages : {},
     onPersistMessageMetadata: handlePersistMessageMetadata,
+    onWhiteboardPacket: handleIncomingWhiteboardPacket,
   });
+
+  // Handle ?join=<peerId> invite link once authenticated & PeerJS ready
+  useEffect(() => {
+    const targetPeerId = pendingJoinRef.current;
+    if (!targetPeerId || !firebaseUser || !profile || peerEngine.signalingState !== 'ready') {
+      return;
+    }
+    pendingJoinRef.current = null;
+    if (targetPeerId !== peerEngine.activePeerId) {
+      peerEngine.connectToPeer(targetPeerId);
+      setActiveView('connections');
+    }
+    try {
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch {
+      // Ignore history errors
+    }
+  }, [firebaseUser, profile, peerEngine]);
+
+  const formatAuthError = (err: unknown, providerLabel: string): string => {
+    const code = (err as { code?: string })?.code || '';
+    const message = err instanceof Error ? err.message : '';
+    if (code === 'auth/operation-not-allowed') {
+      return `${providerLabel} sign-in is not enabled in Firebase Authentication yet. Enable it under Authentication → Sign-in method.`;
+    }
+    if (code === 'auth/account-exists-with-different-credential') {
+      return 'An account with this email already exists using a different sign-in provider.';
+    }
+    if (code === 'auth/popup-closed-by-user' || message.includes('popup')) {
+      return 'Sign-in popup was closed or blocked. Allow popups and try again.';
+    }
+    return message || `${providerLabel} sign-in could not be completed.`;
+  };
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     setIsSigningIn(true);
     try {
       const result = await signInWithPopup(auth, googleProvider);
-      setIsDemoMode(false);
-      const loaded = await ensureUserProfile(result.user);
+      setProfileLoading(true);
+      const loaded = await fetchUserProfile(result.user.uid);
       setProfile(loaded);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Google sign-in could not be completed.';
-      setAuthError(
-        message.includes('popup')
-          ? 'Sign-in popup was closed or blocked. You can retry or explore in Workspace Demo mode.'
-          : message
-      );
+      setAuthError(formatAuthError(err, 'Google'));
     } finally {
+      setProfileLoading(false);
       setIsSigningIn(false);
     }
   };
 
-  const handleEnterDemo = () => {
-    const demo = loadDemoState();
-    setIsDemoMode(true);
-    setProfile(demo.profile);
-    setContacts(demo.contacts);
-    setClasses(demo.classes);
-    setAuthError(null);
-  };
-
   const handleSignOut = async () => {
     await signOut(auth);
-    setIsDemoMode(false);
-    setProfile(null);
-    setContacts([]);
-    setClasses([]);
     setActiveView('overview');
   };
 
@@ -259,48 +339,38 @@ export default function App() {
       | 'notificationsEnabled'
     >
   ) => {
-    if (!profile) return;
-    if (firebaseUser) {
-      await updateUserProfile(firebaseUser.uid, patch);
-    }
+    if (!profile || !firebaseUser) return;
+    await updateUserProfile(firebaseUser.uid, patch, profile.email);
     setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
   };
 
   const handleAddContact = async (input: {
     peerId: string;
     name: string;
+    email: string;
     role: string;
     notes: string;
+    avatarUrl?: string;
   }) => {
-    if (firebaseUser) {
-      await addContactRecord(firebaseUser.uid, { ...input, favorite: false });
-      return;
-    }
-    const newContact: PeerContact = {
-      id: `c_${Date.now()}`,
-      ownerId: DEMO_PROFILE.uid,
-      ...input,
+    if (!firebaseUser) return;
+    await addContactRecord(firebaseUser.uid, {
+      peerId: input.peerId,
+      name: input.name,
+      email: input.email,
+      role: input.role,
+      notes: input.notes,
       favorite: false,
-    };
-    setContacts((prev) => [newContact, ...prev]);
+    });
   };
 
   const handleToggleFavorite = async (contact: PeerContact) => {
-    if (firebaseUser) {
-      await updateContactFavorite(firebaseUser.uid, contact.id, !contact.favorite);
-      return;
-    }
-    setContacts((prev) =>
-      prev.map((c) => (c.id === contact.id ? { ...c, favorite: !c.favorite } : c))
-    );
+    if (!firebaseUser) return;
+    await updateContactFavorite(firebaseUser.uid, contact.id, !contact.favorite);
   };
 
   const handleDeleteContact = async (contactId: string) => {
-    if (firebaseUser) {
-      await deleteContactRecord(firebaseUser.uid, contactId);
-      return;
-    }
-    setContacts((prev) => prev.filter((c) => c.id !== contactId));
+    if (!firebaseUser) return;
+    await deleteContactRecord(firebaseUser.uid, contactId);
   };
 
   const handleCreateClass = async (
@@ -309,18 +379,8 @@ export default function App() {
       'id' | 'ownerId' | 'status' | 'reminderAcked' | 'createdAt' | 'updatedAt'
     >
   ) => {
-    if (firebaseUser) {
-      await createClassRecord(firebaseUser.uid, input);
-      return;
-    }
-    const newCls: ScheduledClass = {
-      id: `cls_${Date.now()}`,
-      ownerId: DEMO_PROFILE.uid,
-      ...input,
-      status: 'scheduled',
-      reminderAcked: false,
-    };
-    setClasses((prev) => [...prev, newCls]);
+    if (!firebaseUser) return;
+    await createClassRecord(firebaseUser.uid, input);
   };
 
   const handleUpdateClass = async (
@@ -330,46 +390,81 @@ export default function App() {
       'id' | 'ownerId' | 'status' | 'reminderAcked' | 'createdAt' | 'updatedAt'
     >
   ) => {
-    if (firebaseUser) {
-      await updateClassDetails(firebaseUser.uid, classId, input);
-      return;
-    }
-    setClasses((prev) => prev.map((c) => (c.id === classId ? { ...c, ...input } : c)));
+    if (!firebaseUser) return;
+    await updateClassDetails(firebaseUser.uid, classId, input);
   };
 
   const handleUpdateClassStatus = async (classId: string, status: ClassStatus) => {
-    if (firebaseUser) {
-      await updateClassStatus(firebaseUser.uid, classId, status);
-      return;
-    }
-    setClasses((prev) => prev.map((c) => (c.id === classId ? { ...c, status } : c)));
+    if (!firebaseUser) return;
+    await updateClassStatus(firebaseUser.uid, classId, status);
   };
 
   const handleAckReminder = async (classId: string) => {
-    if (firebaseUser) {
-      await ackClassReminder(firebaseUser.uid, classId);
-      return;
-    }
-    setClasses((prev) =>
-      prev.map((c) => (c.id === classId ? { ...c, reminderAcked: true } : c))
-    );
+    if (!firebaseUser) return;
+    await ackClassReminder(firebaseUser.uid, classId);
   };
 
   const handleDeleteClass = async (classId: string) => {
-    if (firebaseUser) {
-      await deleteClassRecord(firebaseUser.uid, classId);
-      return;
-    }
-    setClasses((prev) => prev.filter((c) => c.id !== classId));
+    if (!firebaseUser) return;
+    await deleteClassRecord(firebaseUser.uid, classId);
   };
 
-  const handleLoadSampleData = async () => {
-    if (!firebaseUser || !profile) return;
-    await seedSampleWorkspaceForUser(
-      firebaseUser.uid,
-      profile.peerId,
-      createSeedContacts(firebaseUser.uid),
-      createSeedClasses(firebaseUser.uid)
+  const handleCreateBoard = async (title: string) => {
+    if (!firebaseUser) return;
+    const id = await createWhiteboardRecord(firebaseUser.uid, title);
+    setActiveBoardId(id);
+  };
+
+  const handleRenameBoard = async (boardId: string, title: string) => {
+    if (!firebaseUser) return;
+    await renameWhiteboardRecord(firebaseUser.uid, boardId, title);
+  };
+
+  const handleDeleteBoard = async (boardId: string) => {
+    if (!firebaseUser) return;
+    await deleteWhiteboardRecord(firebaseUser.uid, boardId);
+  };
+
+  const handleAddWhiteboardElement = async (element: WhiteboardElement) => {
+    if (!firebaseUser || !activeBoardId) return;
+    setBoardElements((prev) => [...prev, element]);
+    await saveWhiteboardElement(firebaseUser.uid, activeBoardId, element);
+    peerEngine.broadcastWhiteboardPacket(
+      {
+        type: 'wb-add',
+        boardId: activeBoardId,
+        element,
+      },
+      syncPeerId === 'all' ? undefined : syncPeerId
+    );
+  };
+
+  const handleDeleteWhiteboardElement = async (elementId: string) => {
+    if (!firebaseUser || !activeBoardId) return;
+    setBoardElements((prev) => prev.filter((e) => e.id !== elementId));
+    await deleteWhiteboardElement(firebaseUser.uid, activeBoardId, elementId);
+    peerEngine.broadcastWhiteboardPacket(
+      {
+        type: 'wb-remove',
+        boardId: activeBoardId,
+        elementId,
+      },
+      syncPeerId === 'all' ? undefined : syncPeerId
+    );
+  };
+
+  const handleClearWhiteboard = async () => {
+    if (!firebaseUser || !activeBoardId) return;
+    const ids = boardElements.map((e) => e.id);
+    if (ids.length === 0) return;
+    setBoardElements([]);
+    await clearWhiteboardElements(firebaseUser.uid, activeBoardId, ids);
+    peerEngine.broadcastWhiteboardPacket(
+      {
+        type: 'wb-clear',
+        boardId: activeBoardId,
+      },
+      syncPeerId === 'all' ? undefined : syncPeerId
     );
   };
 
@@ -402,106 +497,68 @@ export default function App() {
     setActiveView('chat');
   };
 
-  if (!authReady && !isDemoMode) {
+  if (!authReady || (firebaseUser && profileLoading)) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="text-sm font-medium text-slate-600">Loading Quorum workspace...</div>
+      <div className="min-h-screen bg-[#F6F8FB] flex items-center justify-center p-6">
+        <div className="w-6 h-6 rounded-full border-2 border-[#0B5CFF] border-t-transparent animate-spin" />
       </div>
+    );
+  }
+
+  if (!firebaseUser) {
+    return (
+      <LoginScreen
+        isSigningIn={isSigningIn}
+        authError={authError}
+        onGoogleSignIn={handleGoogleSignIn}
+        onDismissError={() => setAuthError(null)}
+      />
     );
   }
 
   if (!profile) {
     return (
-      <AuthGate
-        onGoogleSignIn={handleGoogleSignIn}
-        onEnterDemo={handleEnterDemo}
-        authError={authError}
-        isSigningIn={isSigningIn}
+      <OnboardingProfileScreen
+        user={firebaseUser}
+        onComplete={async (input) => {
+          const created = await createUserProfile(firebaseUser, input);
+          setProfile(created);
+        }}
+        onSignOut={handleSignOut}
       />
     );
   }
-
-  const viewTitles: Record<WorkspaceView, string> = {
-    overview: 'Workspace Overview',
-    connections: 'PeerJS Connections',
-    chat: 'Chat & File Transfer',
-    schedule: 'Class Schedule & Reminders',
-    call: 'Video Studio',
-    profile: 'Profile & Settings',
-  };
 
   const activeConnectionsCount = peerEngine.connections.filter(
     (c) => c.state === 'connected'
   ).length;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
-      <SidebarNav
+    <div className="min-h-screen bg-[#F6F8FB] text-[#131619] flex flex-col">
+      <TopNav
         activeView={activeView}
         onSelectView={setActiveView}
         profile={profile}
-        activePeerId={peerEngine.activePeerId}
         activeConnectionsCount={activeConnectionsCount}
         dueRemindersCount={dueReminders.length}
         inCall={Boolean(peerEngine.activeCallPeerId)}
         mobileOpen={mobileMenuOpen}
+        onOpenMobile={() => setMobileMenuOpen(true)}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean Top Header Bar */}
-        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="lg:hidden p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-xs font-medium text-slate-500 hidden sm:inline">Quorum</span>
-              <span className="text-xs text-slate-300 hidden sm:inline">/</span>
-              <h1 className="font-display text-base font-semibold text-slate-900 truncate">
-                {viewTitles[activeView]}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            {activeView === 'call' ? (
-              <button
-                type="button"
-                onClick={() => setActiveView('schedule')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span>Class Schedule</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setActiveView('call')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Video className="w-3.5 h-3.5" />
-                <span>{peerEngine.activeCallPeerId ? 'Return to Call' : 'Start Call'}</span>
-              </button>
-            )}
-          </div>
-        </header>
-
         {/* Incoming Video Call Banner */}
         {peerEngine.incomingCall && (
           <div
             role="alert"
-            className="mx-4 sm:mx-6 mt-4 bg-slate-900 text-white border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            className="mx-auto max-w-6xl w-[calc(100%-2rem)] sm:w-[calc(100%-3rem)] mt-4 bg-[#131619] text-white border border-[#262A30] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
           >
             <div className="flex items-center gap-3">
               <PhoneIncoming className="w-5 h-5 text-emerald-400 shrink-0" />
               <div>
                 <p className="text-sm font-semibold">
-                  Incoming PeerJS Video Call from {peerEngine.incomingCall.callerName}
+                  Incoming Video Call from {peerEngine.incomingCall.callerName}
                 </p>
                 <p className="text-xs font-mono text-slate-300">
                   {peerEngine.incomingCall.callerPeerId}
@@ -536,7 +593,7 @@ export default function App() {
         {(dueReminders.length > 0 || testReminderBanner) && (
           <div
             role="status"
-            className="mx-4 sm:mx-6 mt-4 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="mx-auto max-w-6xl w-[calc(100%-2rem)] sm:w-[calc(100%-3rem)] mt-4 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
             <div className="flex items-center gap-2.5 text-amber-900 min-w-0">
               <BellRing className="w-4 h-4 text-amber-700 shrink-0" />
@@ -577,19 +634,17 @@ export default function App() {
         )}
 
         {/* Main Workspace Content */}
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto">
           {activeView === 'overview' && (
             <OverviewView
               connections={peerEngine.connections}
               classes={classes}
-              contacts={contacts}
+              activePeerId={peerEngine.activePeerId || profile.peerId}
               nowMs={nowMs}
-              isDemoMode={isDemoMode}
               onNavigate={setActiveView}
               onQuickConnect={(pid) => peerEngine.connectToPeer(pid)}
               onStartCall={(pid) => handleStartCallAndNavigate(pid, true)}
               onOpenChat={handleOpenChat}
-              onLoadSampleData={handleLoadSampleData}
             />
           )}
 
@@ -603,6 +658,7 @@ export default function App() {
               onConnectPeer={peerEngine.connectToPeer}
               onDisconnectPeer={peerEngine.disconnectPeer}
               onPingPeer={peerEngine.pingPeer}
+              onLookupByEmail={lookupUserByEmail}
               onAddContact={handleAddContact}
               onToggleFavorite={handleToggleFavorite}
               onDeleteContact={handleDeleteContact}
@@ -644,33 +700,72 @@ export default function App() {
             />
           )}
 
+          {activeView === 'whiteboard' && (
+            <WhiteboardView
+              ownerId={firebaseUser.uid}
+              boards={boards}
+              activeBoardId={activeBoardId}
+              elements={boardElements}
+              loadingElements={loadingElements}
+              connections={peerEngine.connections}
+              syncPeerId={syncPeerId}
+              onChangeSyncPeerId={setSyncPeerId}
+              onSelectBoard={setActiveBoardId}
+              onCreateBoard={handleCreateBoard}
+              onRenameBoard={handleRenameBoard}
+              onDeleteBoard={handleDeleteBoard}
+              onAddElement={handleAddWhiteboardElement}
+              onDeleteElement={handleDeleteWhiteboardElement}
+              onClearBoard={handleClearWhiteboard}
+            />
+          )}
+
           {activeView === 'call' && (
             <VideoCallView
+              selfPeerId={peerEngine.activePeerId || profile.peerId}
+              selfName={profile.displayName}
               activeCallPeerId={peerEngine.activeCallPeerId}
               contacts={contacts}
+              connections={peerEngine.connections}
               localStream={peerEngine.localStream}
               remoteStream={peerEngine.remoteStream}
+              screenStream={peerEngine.screenStream}
               audioMuted={peerEngine.audioMuted}
               videoMuted={peerEngine.videoMuted}
               screenSharing={peerEngine.screenSharing}
+              remoteScreenSharing={peerEngine.remoteScreenSharing}
+              handRaised={peerEngine.handRaised}
+              remoteHandRaised={peerEngine.remoteHandRaised}
+              reactions={peerEngine.reactions}
+              audioDevices={peerEngine.audioDevices}
+              videoDevices={peerEngine.videoDevices}
+              selectedAudioDeviceId={peerEngine.selectedAudioDeviceId}
+              selectedVideoDeviceId={peerEngine.selectedVideoDeviceId}
+              isRecording={peerEngine.isRecording}
               mediaNotice={peerEngine.mediaNotice}
               messagesByPeer={peerEngine.messagesByPeer}
+              onStartInstantMeeting={peerEngine.startInstantMeeting}
               onStartCall={peerEngine.startVideoCall}
               onEndCall={peerEngine.endCall}
               onToggleAudio={peerEngine.toggleAudio}
               onToggleVideo={peerEngine.toggleVideo}
               onToggleScreenShare={peerEngine.toggleScreenShare}
+              onSwitchAudioDevice={peerEngine.switchAudioDevice}
+              onSwitchVideoDevice={peerEngine.switchVideoDevice}
+              onToggleHandRaise={peerEngine.toggleHandRaise}
+              onSendReaction={peerEngine.sendReaction}
+              onToggleRecording={peerEngine.toggleRecording}
               onSendText={peerEngine.sendTextMessage}
               onSendFile={peerEngine.sendFileMessage}
+              onOpenWhiteboard={() => setActiveView('whiteboard')}
             />
           )}
 
           {activeView === 'profile' && (
             <ProfileView
               profile={profile}
-              isDemoMode={isDemoMode}
+              googlePhotoUrl={firebaseUser.photoURL}
               onSaveProfile={handleSaveProfile}
-              onGoogleSignIn={handleGoogleSignIn}
               onSignOut={handleSignOut}
             />
           )}

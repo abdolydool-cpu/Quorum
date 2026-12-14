@@ -36,8 +36,16 @@ service cloud.firestore {
       return id is string && id.size() >= 3 && id.size() <= 80 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]+$');
+    }
+
     function userExists(userId) {
       return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function boardExists(userId, boardId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/whiteboards/$(boardId));
     }
 
     // Entity 1: UserProfile validation blueprint
@@ -65,18 +73,37 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
-    // Entity 2: PeerContact validation blueprint
+    // Entity 2: DirectoryEntry validation blueprint (non-enumerable exact email-hash routing)
+    function isValidDirectoryEntry(data, emailHash) {
+      return data.keys().hasAll([
+        'ownerId', 'emailHash', 'peerId', 'displayName', 'role', 'photoURL', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'emailHash', 'peerId', 'displayName', 'role', 'photoURL', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.emailHash == emailHash
+      && isValidEmailHash(data.emailHash)
+      && isValidPeerId(data.peerId)
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+      && data.role is string && data.role.size() <= 60
+      && data.photoURL is string && data.photoURL.size() <= 500
+      && data.updatedAt is timestamp;
+    }
+
+    // Entity 3: PeerContact validation blueprint
     function isValidPeerContact(data, userId) {
       return data.keys().hasAll([
         'ownerId', 'peerId', 'name', 'role', 'notes', 'favorite', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'ownerId', 'peerId', 'name', 'role', 'notes', 'favorite', 'createdAt', 'updatedAt'
+        'ownerId', 'peerId', 'name', 'email', 'role', 'notes', 'favorite', 'createdAt', 'updatedAt'
       ])
       && data.ownerId == userId
       && isValidId(data.ownerId)
       && isValidPeerId(data.peerId)
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+      && (!('email' in data) || (data.email is string && data.email.size() <= 254))
       && data.role is string && data.role.size() <= 60
       && data.notes is string && data.notes.size() <= 240
       && data.favorite is bool
@@ -84,7 +111,7 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
-    // Entity 3: ScheduledClass validation blueprint
+    // Entity 4: ScheduledClass validation blueprint
     function isValidScheduledClass(data, userId) {
       return data.keys().hasAll([
         'ownerId', 'title', 'subject', 'instructor', 'startTimeIso', 'durationMinutes',
@@ -112,7 +139,7 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
-    // Entity 4: ChatRecord validation blueprint
+    // Entity 5: ChatRecord validation blueprint
     function isValidChatRecord(data, userId) {
       return data.keys().hasAll([
         'ownerId', 'peerId', 'sender', 'kind', 'text', 'fileName', 'fileSize', 'mimeType', 'createdAt'
@@ -130,6 +157,76 @@ service cloud.firestore {
       && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 104857600
       && data.mimeType is string && data.mimeType.size() <= 100
       && data.createdAt is timestamp;
+    }
+
+    // Entity 6: WhiteboardDoc validation blueprint
+    function isValidWhiteboard(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['ownerId', 'title', 'createdAt', 'updatedAt'])
+      && data.ownerId == userId
+      && isValidId(data.ownerId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Entity 7: WhiteboardElementDoc validation blueprint
+    function isValidWhiteboardElement(data, userId, boardId) {
+      return data.keys().hasAll([
+        'ownerId', 'boardId', 'kind', 'color', 'strokeWidth',
+        'points', 'x1', 'y1', 'x2', 'y2', 'text', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'boardId', 'kind', 'color', 'strokeWidth',
+        'points', 'x1', 'y1', 'x2', 'y2', 'text', 'createdAt'
+      ])
+      && data.ownerId == userId
+      && data.boardId == boardId
+      && isValidId(data.ownerId)
+      && isValidId(data.boardId)
+      && data.kind in ['pen', 'highlighter', 'line', 'rect', 'circle', 'text']
+      && data.color is string && data.color.size() >= 4 && data.color.size() <= 24
+      && data.strokeWidth is number && data.strokeWidth >= 1 && data.strokeWidth <= 32
+      && data.points is list && data.points.size() <= 400
+      && (
+        data.points.size() == 0
+        || (
+          data.points[0] is map
+          && data.points[0].keys().hasOnly(['x', 'y'])
+          && data.points[0].x is number
+          && data.points[0].y is number
+        )
+      )
+      && data.x1 is number
+      && data.y1 is number
+      && data.x2 is number
+      && data.y2 is number
+      && data.text is string && data.text.size() <= 500
+      && data.createdAt is timestamp;
+    }
+
+    // Exact-email-hash directory lookup (non-enumerable, no raw email PII stored)
+    match /emailDirectory/{emailHash} {
+      allow get: if isValidEmailHash(emailHash) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidEmailHash(emailHash)
+        && isVerifiedUser()
+        && isValidDirectoryEntry(incoming(), emailHash)
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidEmailHash(emailHash)
+        && isVerifiedUser()
+        && isValidDirectoryEntry(incoming(), emailHash)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().emailHash == existing().emailHash
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'peerId', 'displayName', 'role', 'photoURL', 'updatedAt'
+        ]);
+      allow delete: if isValidEmailHash(emailHash)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
     }
 
     // User profile & subcollections (strict owner isolation)
@@ -175,7 +272,7 @@ service cloud.firestore {
           && userExists(userId)
           && (
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'peerId', 'name', 'role', 'notes', 'favorite', 'updatedAt'
+              'peerId', 'name', 'email', 'role', 'notes', 'favorite', 'updatedAt'
             ])
           );
         allow delete: if isValidId(userId) && isValidId(contactId) && isOwner(userId) && userExists(userId);
@@ -223,6 +320,43 @@ service cloud.firestore {
           && userExists(userId);
         allow update: if false;
         allow delete: if isValidId(userId) && isValidId(messageId) && isOwner(userId) && userExists(userId);
+      }
+
+      match /whiteboards/{boardId} {
+        allow get: if isValidId(userId) && isValidId(boardId) && isOwner(userId) && userExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(boardId)
+          && isOwner(userId)
+          && isValidWhiteboard(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+        allow update: if isValidId(userId)
+          && isValidId(boardId)
+          && isOwner(userId)
+          && isValidWhiteboard(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(boardId) && isOwner(userId) && userExists(userId);
+
+        match /elements/{elementId} {
+          allow get: if isValidId(userId) && isValidId(boardId) && isValidId(elementId) && isOwner(userId) && userExists(userId) && boardExists(userId, boardId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && resource.data.boardId == boardId;
+          allow create: if isValidId(userId)
+            && isValidId(boardId)
+            && isValidId(elementId)
+            && isOwner(userId)
+            && isValidWhiteboardElement(incoming(), userId, boardId)
+            && incoming().createdAt == request.time
+            && userExists(userId)
+            && boardExists(userId, boardId);
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(boardId) && isValidId(elementId) && isOwner(userId) && userExists(userId) && boardExists(userId, boardId);
+        }
       }
     }
   }

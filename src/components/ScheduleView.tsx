@@ -175,33 +175,26 @@ export function ScheduleView({
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Top Toolbar */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Class Schedule &amp; Reminders
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Schedule live PeerJS classes, configure reminder lead times, and export calendar invites.
-          </p>
-        </div>
+      <section className="bg-white border border-[#E4E8F0] rounded-2xl px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <h1 className="font-display text-base font-semibold text-[#131619]">Calendar</h1>
 
         <div className="flex flex-wrap items-center gap-2.5">
           {notificationPermission !== 'unsupported' && notificationPermission !== 'granted' && (
             <button
               type="button"
               onClick={() => void onRequestNotifications()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#131619] bg-[#F3F5F8] hover:bg-[#E7EBF2] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Bell className="w-3.5 h-3.5" />
-              <span>Enable Browser Alerts</span>
+              <span>Enable Alerts</span>
             </button>
           )}
           <button
             type="button"
             onClick={onTriggerTestReminder}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#131619] bg-[#F3F5F8] hover:bg-[#E7EBF2] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <BellRing className="w-3.5 h-3.5" />
             <span>Test Reminder</span>
@@ -209,7 +202,7 @@ export function ScheduleView({
           <button
             type="button"
             onClick={openCreateForm}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <CalendarPlus className="w-3.5 h-3.5" />
             <span>Schedule Class</span>
@@ -219,15 +212,15 @@ export function ScheduleView({
 
       {/* Create / Edit Form */}
       {showForm && (
-        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="font-display text-sm font-semibold text-slate-900">
+        <section className="bg-white border border-[#E4E8F0] rounded-2xl p-6 space-y-5">
+          <div className="flex items-center justify-between border-b border-[#EEF1F6] pb-3">
+            <h2 className="font-display text-sm font-semibold text-[#131619]">
               {editingClassId ? 'Edit Scheduled Class' : 'Schedule New Class'}
-            </h3>
+            </h2>
             <button
               type="button"
               onClick={() => setShowForm(false)}
-              className="text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+              className="text-xs font-medium text-[#5B6472] hover:text-[#131619] cursor-pointer"
             >
               Cancel
             </button>
@@ -235,7 +228,7 @@ export function ScheduleView({
 
           <form onSubmit={(e) => void handleSubmit(e)} className="grid grid-cols-1 md:grid-cols-12 gap-4">
             <div className="md:col-span-6">
-              <label htmlFor="cls-title" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="cls-title" className="block text-xs font-medium text-[#131619] mb-1">
                 Class Title
               </label>
               <input
@@ -244,12 +237,12 @@ export function ScheduleView({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. WebRTC Audio & Video Workshop"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white"
               />
             </div>
 
             <div className="md:col-span-3">
-              <label htmlFor="cls-subject" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="cls-subject" className="block text-xs font-medium text-[#131619] mb-1">
                 Course / Subject
               </label>
               <input
@@ -258,12 +251,12 @@ export function ScheduleView({
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder="CS 402"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white"
               />
             </div>
 
             <div className="md:col-span-3">
-              <label htmlFor="cls-instructor" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="cls-instructor" className="block text-xs font-medium text-[#131619] mb-1">
                 Instructor
               </label>
               <input
@@ -272,12 +265,12 @@ export function ScheduleView({
                 value={instructor}
                 onChange={(e) => setInstructor(e.target.value)}
                 placeholder="Dr. Elena Chen"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white"
               />
             </div>
 
             <div className="md:col-span-4">
-              <label htmlFor="cls-start" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="cls-start" className="block text-xs font-medium text-[#131619] mb-1">
                 Start Date &amp; Time
               </label>
               <input
@@ -285,12 +278,12 @@ export function ScheduleView({
                 type="datetime-local"
                 value={startLocal}
                 onChange={(e) => setStartLocal(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm font-mono bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white"
               />
             </div>
 
             <div className="md:col-span-2">
-              <label htmlFor="cls-duration" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="cls-duration" className="block text-xs font-medium text-[#131619] mb-1">
                 Duration (min)
               </label>
               <input
@@ -300,19 +293,19 @@ export function ScheduleView({
                 max={480}
                 value={durationMinutes}
                 onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white"
               />
             </div>
 
             <div className="md:col-span-3">
-              <label htmlFor="cls-reminder" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="cls-reminder" className="block text-xs font-medium text-[#131619] mb-1">
                 Reminder Lead Time
               </label>
               <select
                 id="cls-reminder"
                 value={reminderMinutes}
                 onChange={(e) => setReminderMinutes(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white"
               >
                 <option value={5}>5 minutes before</option>
                 <option value={10}>10 minutes before</option>
@@ -323,7 +316,7 @@ export function ScheduleView({
             </div>
 
             <div className="md:col-span-3">
-              <label htmlFor="cls-peer-room" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="cls-peer-room" className="block text-xs font-medium text-[#131619] mb-1">
                 Host PeerJS Room ID
               </label>
               <input
@@ -331,13 +324,13 @@ export function ScheduleView({
                 type="text"
                 value={peerRoomId}
                 onChange={(e) => setPeerRoomId(e.target.value)}
-                placeholder="quorum-mentor-elena"
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                placeholder="4829"
+                className="w-full px-3 py-2 text-sm font-mono bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white"
               />
             </div>
 
             <div className="md:col-span-12">
-              <label htmlFor="cls-desc" className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="cls-desc" className="block text-xs font-medium text-[#131619] mb-1">
                 Agenda / Notes
               </label>
               <input
@@ -345,8 +338,8 @@ export function ScheduleView({
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Topics, required files, or lab instructions..."
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                placeholder="Topics or notes..."
+                className="w-full px-3 py-2 text-sm bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white"
               />
             </div>
 
@@ -362,14 +355,14 @@ export function ScheduleView({
               <button
                 type="button"
                 onClick={() => setShowForm(false)}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[#131619] bg-[#F3F5F8] hover:bg-[#E7EBF2] rounded-lg transition-colors cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-5 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                className="px-5 py-2 text-xs font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
               >
                 {saving ? 'Saving...' : editingClassId ? 'Save Changes' : 'Create Class'}
               </button>
@@ -379,9 +372,9 @@ export function ScheduleView({
       )}
 
       {/* Filter Bar & Class List */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+      <section className="bg-white border border-[#E4E8F0] rounded-2xl overflow-hidden">
+        <div className="p-4 border-b border-[#E4E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-[#F3F5F8] rounded-lg w-fit">
             {(
               [
                 { id: 'upcoming', label: 'Upcoming' },
@@ -396,8 +389,8 @@ export function ScheduleView({
                 onClick={() => setFilterTab(tab.id)}
                 className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   filterTab === tab.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-[#131619] shadow-xs'
+                    : 'text-[#5B6472] hover:text-[#131619]'
                 }`}
               >
                 {tab.label}
@@ -406,32 +399,32 @@ export function ScheduleView({
           </div>
 
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#7A8494] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               aria-label="Search scheduled classes"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search title, subject, instructor..."
-              className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 w-full sm:w-64"
+              placeholder="Search classes..."
+              className="pl-8 pr-3 py-1.5 text-xs bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white w-full sm:w-64"
             />
           </div>
         </div>
 
         {filtered.length === 0 ? (
           <div className="p-10 text-center space-y-3">
-            <p className="text-sm font-medium text-slate-700">No classes found in this view</p>
+            <p className="text-sm font-medium text-[#5B6472]">No classes found in this view.</p>
             <button
               type="button"
               onClick={openCreateForm}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-lg transition-colors cursor-pointer"
             >
               <CalendarPlus className="w-3.5 h-3.5" />
-              <span>Schedule Your First Class</span>
+              <span>Schedule Class</span>
             </button>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-[#EEF1F6]">
             {filtered.map((cls) => {
               const timing = getClassTimeState(cls, nowMs);
               const startDate = new Date(cls.startTimeIso);
@@ -449,17 +442,17 @@ export function ScheduleView({
                   : timing.state === 'starting-soon'
                     ? 'text-amber-700'
                     : timing.state === 'ended'
-                      ? 'text-slate-500'
-                      : 'text-indigo-700';
+                      ? 'text-[#7A8494]'
+                      : 'text-[#0B5CFF]';
 
               return (
                 <div
                   key={cls.id}
-                  className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/60 transition-colors"
+                  className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#F9FBFD] transition-colors"
                 >
                   <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <span className="font-semibold text-slate-800">{cls.subject}</span>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#5B6472]">
+                      <span className="font-semibold text-[#131619]">{cls.subject}</span>
                       <span aria-hidden="true">·</span>
                       <span>{cls.instructor}</span>
                       <span aria-hidden="true">·</span>
@@ -472,25 +465,24 @@ export function ScheduleView({
                       </span>
                     </div>
 
-                    <h3 className="font-display text-base font-semibold text-slate-900">
+                    <h2 className="font-display text-base font-semibold text-[#131619]">
                       {cls.title}
-                    </h3>
+                    </h2>
 
                     {cls.description && (
-                      <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
+                      <p className="text-xs text-[#5B6472] leading-relaxed max-w-2xl">
                         {cls.description}
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-[#5B6472] pt-0.5">
                       <span>
-                        Peer Room:{' '}
-                        <span className="font-mono text-slate-800">{cls.peerRoomId}</span>
+                        Room: <span className="font-mono text-[#131619]">{cls.peerRoomId}</span>
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        Reminder: {cls.reminderMinutes}m prior
-                        {cls.reminderAcked ? ' (Acknowledged)' : ''}
+                        Alert: {cls.reminderMinutes}m prior
+                        {cls.reminderAcked ? ' (Dismissed)' : ''}
                       </span>
                     </div>
                   </div>
@@ -502,7 +494,7 @@ export function ScheduleView({
                         onClick={() => void onAckReminder(cls.id)}
                         className="px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-100 hover:bg-amber-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        Dismiss Reminder
+                        Dismiss
                       </button>
                     )}
 
@@ -510,10 +502,10 @@ export function ScheduleView({
                       <button
                         type="button"
                         onClick={() => onJoinClassCall(cls.peerRoomId)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <PhoneCall className="w-3.5 h-3.5" />
-                        <span>Join Call</span>
+                        <span>Join</span>
                       </button>
                     )}
 
@@ -521,7 +513,7 @@ export function ScheduleView({
                       type="button"
                       onClick={() => handleDownloadIcs(cls)}
                       aria-label={`Export ${cls.title} to calendar`}
-                      className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                      className="p-2 text-[#5B6472] hover:text-[#131619] hover:bg-[#F3F5F8] rounded-lg transition-colors cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
                     </button>
@@ -532,7 +524,7 @@ export function ScheduleView({
                           type="button"
                           onClick={() => openEditForm(cls)}
                           aria-label={`Edit ${cls.title}`}
-                          className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                          className="p-2 text-[#5B6472] hover:text-[#131619] hover:bg-[#F3F5F8] rounded-lg transition-colors cursor-pointer"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
@@ -540,7 +532,7 @@ export function ScheduleView({
                           type="button"
                           onClick={() => void onUpdateStatus(cls.id, 'completed')}
                           aria-label={`Mark ${cls.title} completed`}
-                          className="p-2 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                          className="p-2 text-[#5B6472] hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
                         >
                           <CheckCircle2 className="w-4 h-4" />
                         </button>
@@ -551,7 +543,7 @@ export function ScheduleView({
                       type="button"
                       onClick={() => void onDeleteClass(cls.id)}
                       aria-label={`Delete ${cls.title}`}
-                      className="p-2 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                      className="p-2 text-[#7A8494] hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

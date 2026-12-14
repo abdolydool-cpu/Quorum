@@ -1,77 +1,107 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
-  ArrowUpRight,
-  CalendarPlus,
+  Calendar,
+  Check,
+  Copy,
   Download,
+  Link2,
   MessageSquare,
+  PenTool,
   PhoneCall,
   Plus,
-  Sparkles,
+  Video,
 } from 'lucide-react';
 import type {
   ActivePeerConnection,
-  PeerContact,
   ScheduledClass,
   WorkspaceView,
 } from '../types/workspace';
-import { buildIcsContent, formatCountdown, getClassTimeState, sortClassesByUrgency } from '../utils/scheduling';
-import { computeLatencyLabel, formatBytes } from '../utils/transfer';
+import {
+  buildIcsContent,
+  formatCountdown,
+  getClassTimeState,
+  sortClassesByUrgency,
+} from '../utils/scheduling';
+import { buildInviteLink, computeLatencyLabel } from '../utils/transfer';
 import { sanitizePeerId } from '../utils/validation';
 
 interface OverviewViewProps {
   connections: ActivePeerConnection[];
   classes: ScheduledClass[];
-  contacts: PeerContact[];
+  activePeerId: string;
   nowMs: number;
-  isDemoMode: boolean;
   onNavigate: (view: WorkspaceView) => void;
   onQuickConnect: (peerId: string) => void;
   onStartCall: (peerId: string) => void;
   onOpenChat: (peerId: string) => void;
-  onLoadSampleData?: () => Promise<void>;
 }
 
 export function OverviewView({
   connections,
   classes,
-  contacts,
+  activePeerId,
   nowMs,
-  isDemoMode,
   onNavigate,
   onQuickConnect,
   onStartCall,
   onOpenChat,
-  onLoadSampleData,
 }: OverviewViewProps) {
   const [quickPeerId, setQuickPeerId] = useState('');
   const [quickError, setQuickError] = useState<string | null>(null);
-  const [loadingSample, setLoadingSample] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const joinInputRef = useRef<HTMLInputElement | null>(null);
 
   const activePeers = connections.filter((c) => c.state === 'connected');
   const sortedClasses = sortClassesByUrgency(classes, nowMs);
-  const nextClass = sortedClasses.find((c) => {
+  const upcomingClasses = sortedClasses.filter((c) => {
     const st = getClassTimeState(c, nowMs).state;
     return st === 'live' || st === 'starting-soon' || st === 'upcoming';
   });
 
-  const upcomingCount = classes.filter((c) => {
-    const st = getClassTimeState(c, nowMs).state;
-    return st === 'live' || st === 'starting-soon' || st === 'upcoming';
-  }).length;
+  const nowDate = new Date(nowMs);
+  const clockLabel = nowDate.toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  const dateLabel = nowDate.toLocaleDateString([], {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
 
-  const totalBytes = connections.reduce((acc, c) => acc + c.bytesTransferred, 0);
+  const handleCopyId = async () => {
+    try {
+      await navigator.clipboard.writeText(activePeerId);
+      setCopiedId(true);
+      window.setTimeout(() => setCopiedId(false), 1800);
+    } catch {
+      // Clipboard blocked
+    }
+  };
 
-  const handleQuickConnectSubmit = (e: React.FormEvent) => {
+  const handleCopyInviteLink = async () => {
+    try {
+      const link = buildInviteLink(window.location.origin, window.location.pathname, activePeerId);
+      await navigator.clipboard.writeText(link);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+
+  const handleQuickJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = sanitizePeerId(quickPeerId);
     if (cleaned.length < 3) {
-      setQuickError('Enter a valid PeerJS ID (at least 3 characters).');
+      setQuickError('Enter a Peer ID (at least 3 characters).');
       return;
     }
     setQuickError(null);
     onQuickConnect(cleaned);
+    onStartCall(cleaned);
     setQuickPeerId('');
-    onNavigate('connections');
   };
 
   const handleDownloadIcs = (cls: ScheduledClass) => {
@@ -86,228 +116,231 @@ export function OverviewView({
   };
 
   return (
-    <div className="space-y-6">
-      {!isDemoMode && contacts.length === 0 && classes.length === 0 && onLoadSampleData && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">Your cloud workspace is ready</h2>
-            <p className="text-xs text-slate-600 mt-1">
-              Load sample instructors and scheduled classes to explore reminders, chat, and PeerJS calling immediately.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={loadingSample}
-            onClick={async () => {
-              setLoadingSample(true);
-              try {
-                await onLoadSampleData();
-              } finally {
-                setLoadingSample(false);
-              }
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{loadingSample ? 'Loading...' : 'Load Sample Classes & Contacts'}</span>
-          </button>
-        </div>
-      )}
+    <div className="py-2 sm:py-6 space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Left: Zoom-style 2x2 Quick Actions + Quick Join */}
+        <section className="lg:col-span-5 space-y-6">
+          <div className="bg-white border border-[#E4E8F0] rounded-2xl p-6 space-y-6">
+            <div className="grid grid-cols-2 gap-5 max-w-xs mx-auto sm:max-w-none">
+              <button
+                type="button"
+                onClick={() => onNavigate('call')}
+                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F6F8FB] transition-colors cursor-pointer"
+              >
+                <span className="w-16 h-16 rounded-2xl bg-[#FF742E] group-hover:bg-[#EA611C] text-white flex items-center justify-center transition-colors">
+                  <Video className="w-7 h-7" />
+                </span>
+                <span className="text-xs font-medium text-[#131619]">New Meeting</span>
+              </button>
 
-      {/* 4-Column KPI Strip */}
-      <section aria-label="Workspace metrics" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500">Active Peer Connections</p>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
-            {activePeers.length}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {contacts.length} saved in directory
-          </p>
-        </div>
+              <button
+                type="button"
+                onClick={() => joinInputRef.current?.focus()}
+                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F6F8FB] transition-colors cursor-pointer"
+              >
+                <span className="w-16 h-16 rounded-2xl bg-[#0B5CFF] group-hover:bg-[#004AD9] text-white flex items-center justify-center transition-colors">
+                  <Plus className="w-7 h-7" />
+                </span>
+                <span className="text-xs font-medium text-[#131619]">Join</span>
+              </button>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500">Scheduled Classes</p>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
-            {upcomingCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {nextClass ? formatCountdown(nextClass, nowMs) : 'No upcoming sessions'}
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500">Data Transferred</p>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
-            {formatBytes(totalBytes)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            WebRTC direct channel volume
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500">Average Peer Ping</p>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums">
-            {activePeers.length > 0
-              ? computeLatencyLabel(
-                  activePeers.reduce((acc, p) => acc + (p.latencyMs ?? 25), 0) / activePeers.length
-                )
-              : '—'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {activePeers.some((p) => p.mediaActive) ? 'Media stream active' : 'Data channels idle'}
-          </p>
-        </div>
-      </section>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Next Class Spotlight */}
-        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="font-display text-base font-semibold text-slate-900">
-              Next Scheduled Class
-            </h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('schedule')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:text-indigo-800 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span>Manage Schedule</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {nextClass ? (
-            <div className="space-y-4 pt-1">
-              <div>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span className="font-medium text-indigo-700">{nextClass.subject}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{nextClass.instructor}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">{nextClass.durationMinutes} min</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-amber-700 font-medium">
-                    {formatCountdown(nextClass, nowMs)}
-                  </span>
-                </div>
-                <h3 className="mt-1.5 font-display text-xl font-semibold text-slate-900">
-                  {nextClass.title}
-                </h3>
-                {nextClass.description && (
-                  <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
-                    {nextClass.description}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-                <div className="text-xs text-slate-500">
-                  Room Peer ID:{' '}
-                  <span className="font-mono text-slate-800">{nextClass.peerRoomId}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadIcs(nextClass)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Export .ics</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onStartCall(nextClass.peerRoomId)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <PhoneCall className="w-3.5 h-3.5" />
-                    <span>Join Class Call</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="py-8 text-center space-y-3">
-              <p className="text-sm text-slate-600">No upcoming classes scheduled yet.</p>
               <button
                 type="button"
                 onClick={() => onNavigate('schedule')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors cursor-pointer"
+                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F6F8FB] transition-colors cursor-pointer"
               >
-                <CalendarPlus className="w-3.5 h-3.5" />
-                <span>Schedule a Class</span>
+                <span className="w-16 h-16 rounded-2xl bg-[#0B5CFF] group-hover:bg-[#004AD9] text-white flex items-center justify-center transition-colors">
+                  <Calendar className="w-7 h-7" />
+                </span>
+                <span className="text-xs font-medium text-[#131619]">Schedule</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('whiteboard')}
+                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F6F8FB] transition-colors cursor-pointer"
+              >
+                <span className="w-16 h-16 rounded-2xl bg-[#0B5CFF] group-hover:bg-[#004AD9] text-white flex items-center justify-center transition-colors">
+                  <PenTool className="w-7 h-7" />
+                </span>
+                <span className="text-xs font-medium text-[#131619]">Whiteboards</span>
               </button>
             </div>
-          )}
-        </section>
 
-        {/* Quick PeerJS Connect */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-          <div>
-            <h2 className="font-display text-base font-semibold text-slate-900">
-              Quick PeerJS Connect
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Paste a classmate or instructor&apos;s PeerJS ID to establish a direct WebRTC link.
-            </p>
-          </div>
-
-          <form onSubmit={handleQuickConnectSubmit} className="space-y-3">
-            <div>
-              <label htmlFor="quick-peer-id" className="block text-xs font-medium text-slate-700 mb-1">
-                Remote PeerJS ID
+            <form onSubmit={handleQuickJoinSubmit} className="pt-4 border-t border-[#EEF1F6] space-y-2">
+              <label htmlFor="quick-peer-id" className="block text-xs font-medium text-[#5B6472]">
+                Join with 4-Digit Code
               </label>
               <div className="flex gap-2">
                 <input
+                  ref={joinInputRef}
                   id="quick-peer-id"
                   type="text"
+                  inputMode="numeric"
                   value={quickPeerId}
                   onChange={(e) => setQuickPeerId(e.target.value)}
-                  placeholder="e.g. quorum-mentor-elena"
-                  className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  placeholder="e.g. 4829"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm font-mono tabular-nums bg-[#F6F8FB] border border-[#D7DFEA] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5CFF] focus:bg-white"
                 />
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Connect</span>
+                  Join
                 </button>
               </div>
-              {quickError && <p className="mt-1.5 text-xs text-red-600">{quickError}</p>}
-            </div>
-          </form>
+              {quickError && <p className="text-xs text-red-600">{quickError}</p>}
+            </form>
 
-          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <div className="pt-3 border-t border-[#EEF1F6] flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-xs text-[#5B6472]">My Code: </span>
+                <span className="font-mono text-xs text-[#131619] tabular-nums truncate">{activePeerId}</span>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyId()}
+                  aria-label="Copy your 4-digit code"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#0B5CFF] hover:text-[#004AD9] cursor-pointer whitespace-nowrap"
+                >
+                  {copiedId ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedId ? 'Copied' : 'Copy Code'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyInviteLink()}
+                  aria-label="Copy invite link"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#5B6472] hover:text-[#131619] cursor-pointer whitespace-nowrap"
+                >
+                  {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Link2 className="w-3.5 h-3.5" />}
+                  <span>{copiedLink ? 'Copied' : 'Invite Link'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Right: Zoom-style Clock + Upcoming Schedule & Online Contacts */}
+        <section className="lg:col-span-7 space-y-6">
+          <div className="bg-white border border-[#E4E8F0] rounded-2xl overflow-hidden">
+            <div className="bg-[#F0F5FC] border-b border-[#E4E8F0] px-6 py-5 flex items-center justify-between gap-4">
+              <div>
+                <p className="font-display text-3xl font-semibold text-[#131619] tabular-nums">
+                  {clockLabel}
+                </p>
+                <p className="text-xs text-[#5B6472] mt-0.5">{dateLabel}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('schedule')}
+                className="px-3.5 py-1.5 text-xs font-medium text-[#0B5CFF] bg-white border border-[#D7DFEA] hover:bg-[#F6F8FB] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View Calendar
+              </button>
+            </div>
+
+            {upcomingClasses.length === 0 ? (
+              <div className="p-10 text-center space-y-3">
+                <p className="text-sm text-[#5B6472]">No upcoming meetings or classes today.</p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('schedule')}
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-lg transition-colors cursor-pointer"
+                >
+                  Schedule Meeting
+                </button>
+              </div>
+            ) : (
+              <ul className="divide-y divide-[#EEF1F6]">
+                {upcomingClasses.slice(0, 3).map((cls) => {
+                  const startLabel = new Date(cls.startTimeIso).toLocaleTimeString([], {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  });
+                  return (
+                    <li
+                      key={cls.id}
+                      className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#F9FBFD] transition-colors"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <h2 className="font-display text-sm font-semibold text-[#131619] truncate">
+                          {cls.title}
+                        </h2>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-[#5B6472]">
+                          <span className="font-mono tabular-nums text-[#131619]">{startLabel}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{cls.subject}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{cls.instructor}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums text-[#0B5CFF]">
+                            {formatCountdown(cls, nowMs)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadIcs(cls)}
+                          aria-label={`Export ${cls.title} to calendar`}
+                          className="p-2 text-[#5B6472] hover:text-[#131619] hover:bg-[#F2F4F8] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Download className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onStartCall(cls.peerRoomId)}
+                          className="px-4 py-1.5 text-xs font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Start
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {/* Active Peers Quick Strip */}
+          <div className="bg-white border border-[#E4E8F0] rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Live Peer Channels</span>
+              <h2 className="font-display text-sm font-semibold text-[#131619]">
+                Online Contacts
+              </h2>
               <button
                 type="button"
                 onClick={() => onNavigate('connections')}
-                className="text-xs font-medium text-indigo-700 hover:text-indigo-800 cursor-pointer"
+                className="text-xs font-medium text-[#0B5CFF] hover:text-[#004AD9] cursor-pointer"
               >
-                View all
+                Manage ({activePeers.length})
               </button>
             </div>
+
             {activePeers.length === 0 ? (
-              <p className="text-xs text-slate-500 py-2">No active peer channels right now.</p>
+              <p className="text-xs text-[#5B6472] py-2">No active peer connections.</p>
             ) : (
-              <ul className="divide-y divide-slate-100">
-                {activePeers.slice(0, 3).map((peer) => (
+              <ul className="divide-y divide-[#EEF1F6]">
+                {activePeers.slice(0, 4).map((peer) => (
                   <li key={peer.peerId} className="py-2.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 truncate">{peer.name}</p>
-                      <p className="text-xs font-mono text-slate-500 truncate tabular-nums">
-                        {peer.peerId} · {computeLatencyLabel(peer.latencyMs)}
-                      </p>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-8 h-8 rounded-lg bg-[#EBF3FF] text-[#0B5CFF] flex items-center justify-center text-xs font-semibold shrink-0">
+                        {peer.name.slice(0, 2).toUpperCase()}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[#131619] truncate">{peer.name}</p>
+                        <p className="text-xs font-mono text-[#5B6472] truncate tabular-nums">
+                          {peer.peerId} · {computeLatencyLabel(peer.latencyMs)}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => onOpenChat(peer.peerId)}
                         aria-label={`Chat with ${peer.name}`}
-                        className="p-2 text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                        className="p-2 text-[#5B6472] hover:text-[#0B5CFF] hover:bg-[#EBF3FF] rounded-lg transition-colors cursor-pointer"
                       >
                         <MessageSquare className="w-4 h-4" />
                       </button>
@@ -315,7 +348,7 @@ export function OverviewView({
                         type="button"
                         onClick={() => onStartCall(peer.peerId)}
                         aria-label={`Video call ${peer.name}`}
-                        className="p-2 text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                        className="p-2 text-[#5B6472] hover:text-[#0B5CFF] hover:bg-[#EBF3FF] rounded-lg transition-colors cursor-pointer"
                       >
                         <PhoneCall className="w-4 h-4" />
                       </button>

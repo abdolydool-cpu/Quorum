@@ -6,6 +6,7 @@ export type WorkspaceView =
   | 'chat'
   | 'schedule'
   | 'call'
+  | 'whiteboard'
   | 'profile';
 
 export interface UserProfile {
@@ -23,16 +24,26 @@ export interface UserProfile {
   updatedAt?: unknown;
 }
 
+export interface DirectoryEntry {
+  ownerId: string;
+  emailHash: string;
+  peerId: string;
+  displayName: string;
+  role: string;
+  photoURL: string;
+  updatedAt?: unknown;
+}
+
 export interface PeerContact {
   id: string;
   ownerId: string;
   peerId: string;
   name: string;
+  email?: string;
   role: string;
   notes: string;
   favorite: boolean;
   avatarUrl?: string;
-  isDemo?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -88,7 +99,6 @@ export interface ActivePeerConnection {
   latencyMs: number | null;
   bytesTransferred: number;
   connectedAtMs: number;
-  isLoopbackDemo?: boolean;
 }
 
 export interface IncomingCallAlert {
@@ -96,4 +106,43 @@ export interface IncomingCallAlert {
   callerName: string;
   hasVideo: boolean;
   receivedAtMs: number;
+}
+
+export type WhiteboardElementKind =
+  | 'pen'
+  | 'highlighter'
+  | 'line'
+  | 'rect'
+  | 'circle'
+  | 'text';
+
+export type WhiteboardTool = WhiteboardElementKind | 'eraser';
+
+export interface WhiteboardPoint {
+  x: number;
+  y: number;
+}
+
+export interface Whiteboard {
+  id: string;
+  ownerId: string;
+  title: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WhiteboardElement {
+  id: string;
+  ownerId: string;
+  boardId: string;
+  kind: WhiteboardElementKind;
+  color: string;
+  strokeWidth: number;
+  points: WhiteboardPoint[];
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  text: string;
+  createdAtMs: number;
 }

@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -12,6 +13,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
@@ -19,51 +21,172 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   ChatMessage,
   ClassStatus,
+  DirectoryEntry,
   PeerContact,
   ScheduledClass,
   UserProfile,
+  Whiteboard,
+  WhiteboardElement,
 } from '../types/workspace';
-import { createPeerIdFromName } from '../utils/transfer';
-import { clampString, FIELD_LIMITS, sanitizePeerId } from '../utils/validation';
+import { generateFourDigitPeerId } from '../utils/transfer';
+import {
+  clampString,
+  downsamplePoints,
+  FIELD_LIMITS,
+  isValidEmailFormat,
+  isValidPeerId,
+  isValidPhotoUrl,
+  normalizeEmail,
+  sanitizePeerId,
+} from '../utils/validation';
 
-export async function ensureUserProfile(user: User): Promise<UserProfile> {
-  const path = `users/${user.uid}`;
-  const ref = doc(db, 'users', user.uid);
+function toMillis(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as Timestamp).toMillis === 'function') {
+    return (val as Timestamp).toMillis();
+  }
+  return 0;
+}
+
+export async function hashEmail(email: string): Promise<string> {
+  const normalized = normalizeEmail(email);
+  const bytes = new TextEncoder().encode(normalized);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function syncEmailDirectoryEntry(profile: UserProfile): Promise<void> {
+  const email = normalizeEmail(profile.email || '');
+  const peerId = sanitizePeerId(profile.peerId || '');
+  if (!isValidEmailFormat(email) || !isValidPeerId(peerId)) return;
+
+  const emailHash = await hashEmail(email);
+  const path = `emailDirectory/${emailHash}`;
+  const ref = doc(db, 'emailDirectory', emailHash);
+  const displayName = clampString(profile.displayName || 'User', FIELD_LIMITS.displayNameMax);
+  const role = clampString(profile.role || 'Member', FIELD_LIMITS.roleMax);
+  const photoURL = clampString(profile.photoURL || '', FIELD_LIMITS.photoUrlMax);
+
   try {
     const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = snap.data() as UserProfile;
-      return data;
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: profile.uid,
+        emailHash,
+        peerId,
+        displayName,
+        role,
+        photoURL,
+        updatedAt: serverTimestamp(),
+      });
+      return;
     }
 
-    const displayName = clampString(
-      user.displayName || user.email?.split('@')[0] || 'Workspace Member',
-      FIELD_LIMITS.displayNameMax
-    );
-    const peerId = createPeerIdFromName(displayName, user.uid.slice(0, 6));
-    const profilePayload = {
-      uid: user.uid,
-      email: clampString(user.email || 'member@example.com', FIELD_LIMITS.emailMax),
-      displayName,
-      photoURL: clampString(user.photoURL || '', FIELD_LIMITS.photoUrlMax),
-      role: 'Member',
-      department: 'Engineering & Design',
-      bio: '',
-      status: 'available' as const,
-      peerId,
-      notificationsEnabled: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
+    const current = snap.data() as DirectoryEntry;
+    if (current.ownerId !== profile.uid) return;
 
+    if (
+      current.peerId === peerId &&
+      current.displayName === displayName &&
+      current.role === role &&
+      current.photoURL === photoURL
+    ) {
+      return;
+    }
+
+    await updateDoc(ref, {
+      peerId,
+      displayName,
+      role,
+      photoURL,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function lookupUserByEmail(rawEmail: string): Promise<DirectoryEntry | null> {
+  const email = normalizeEmail(rawEmail);
+  if (!isValidEmailFormat(email)) return null;
+  const emailHash = await hashEmail(email);
+  const path = `emailDirectory/${emailHash}`;
+  try {
+    const snap = await getDoc(doc(db, 'emailDirectory', emailHash));
+    if (!snap.exists()) return null;
+    return snap.data() as DirectoryEntry;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function fetchUserProfile(uid: string): Promise<UserProfile | null> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data() as UserProfile;
+    void syncEmailDirectoryEntry(data);
+    return data;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function createUserProfile(
+  user: User,
+  input: {
+    displayName: string;
+    photoURL: string;
+    role?: string;
+    peerId?: string;
+  }
+): Promise<UserProfile> {
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  const resolvedEmail = normalizeEmail(
+    user.email || user.providerData?.find((p) => p.email)?.email || ''
+  );
+
+  const displayName = clampString(
+    input.displayName || user.displayName || resolvedEmail.split('@')[0] || 'Workspace Member',
+    FIELD_LIMITS.displayNameMax
+  );
+  const safePhoto = isValidPhotoUrl(input.photoURL)
+    ? clampString(input.photoURL, FIELD_LIMITS.photoUrlMax)
+    : '';
+  const peerId = sanitizePeerId(input.peerId || '') || generateFourDigitPeerId();
+  const role = clampString(input.role || 'Member', FIELD_LIMITS.roleMax) || 'Member';
+
+  const profilePayload = {
+    uid: user.uid,
+    email: clampString(resolvedEmail || 'member@example.com', FIELD_LIMITS.emailMax),
+    displayName,
+    photoURL: safePhoto,
+    role,
+    department: 'Workspace',
+    bio: '',
+    status: 'available' as const,
+    peerId,
+    notificationsEnabled: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
     await setDoc(ref, profilePayload);
-    return {
+    const createdProfile: UserProfile = {
       ...profilePayload,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+    void syncEmailDirectoryEntry(createdProfile);
+    return createdProfile;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
@@ -71,23 +194,51 @@ export async function updateUserProfile(
   uid: string,
   patch: Pick<
     UserProfile,
-    'displayName' | 'photoURL' | 'role' | 'department' | 'bio' | 'status' | 'peerId' | 'notificationsEnabled'
-  >
+    | 'displayName'
+    | 'photoURL'
+    | 'role'
+    | 'department'
+    | 'bio'
+    | 'status'
+    | 'peerId'
+    | 'notificationsEnabled'
+  >,
+  email?: string
 ): Promise<void> {
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
+  const cleanPeerId = sanitizePeerId(patch.peerId);
+  const cleanDisplayName = clampString(patch.displayName, FIELD_LIMITS.displayNameMax);
+  const cleanRole = clampString(patch.role, FIELD_LIMITS.roleMax);
+  const cleanPhotoURL = clampString(patch.photoURL, FIELD_LIMITS.photoUrlMax);
+
   try {
     await updateDoc(ref, {
-      displayName: clampString(patch.displayName, FIELD_LIMITS.displayNameMax),
-      photoURL: clampString(patch.photoURL, FIELD_LIMITS.photoUrlMax),
-      role: clampString(patch.role, FIELD_LIMITS.roleMax),
+      displayName: cleanDisplayName,
+      photoURL: cleanPhotoURL,
+      role: cleanRole,
       department: clampString(patch.department, FIELD_LIMITS.departmentMax),
       bio: clampString(patch.bio, FIELD_LIMITS.bioMax),
       status: patch.status,
-      peerId: sanitizePeerId(patch.peerId),
+      peerId: cleanPeerId,
       notificationsEnabled: Boolean(patch.notificationsEnabled),
       updatedAt: serverTimestamp(),
     });
+
+    if (email) {
+      await syncEmailDirectoryEntry({
+        uid,
+        email,
+        displayName: cleanDisplayName,
+        photoURL: cleanPhotoURL,
+        role: cleanRole,
+        department: patch.department,
+        bio: patch.bio,
+        status: patch.status,
+        peerId: cleanPeerId,
+        notificationsEnabled: Boolean(patch.notificationsEnabled),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -130,6 +281,7 @@ export async function addContactRecord(
       ownerId: uid,
       peerId: sanitizePeerId(contact.peerId),
       name: clampString(contact.name, FIELD_LIMITS.contactNameMax),
+      email: normalizeEmail(contact.email || ''),
       role: clampString(contact.role, FIELD_LIMITS.roleMax),
       notes: clampString(contact.notes, FIELD_LIMITS.notesMax),
       favorite: Boolean(contact.favorite),
@@ -301,50 +453,182 @@ export async function recordChatMetadata(uid: string, msg: ChatMessage): Promise
   }
 }
 
-export async function seedSampleWorkspaceForUser(
+// Whiteboards & Vector Elements
+export function subscribeWhiteboards(
   uid: string,
-  userPeerId: string,
-  contacts: Omit<PeerContact, 'id' | 'ownerId'>[],
-  classes: Omit<ScheduledClass, 'id' | 'ownerId'>[]
-): Promise<void> {
-  const batch = writeBatch(db);
-  const path = `users/${uid}/seed`;
+  onData: (boards: Whiteboard[]) => void
+): Unsubscribe {
+  const path = `users/${uid}/whiteboards`;
+  const q = query(
+    collection(db, 'users', uid, 'whiteboards'),
+    where('ownerId', '==', uid),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: Whiteboard[] = snapshot.docs
+        .map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Whiteboard, 'id'>),
+        }))
+        .sort((a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createWhiteboardRecord(uid: string, title: string): Promise<string> {
+  const id = `wb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `users/${uid}/whiteboards/${id}`;
   try {
-    contacts.slice(0, 3).forEach((c, idx) => {
-      const id = `seed_contact_${idx + 1}`;
-      batch.set(doc(db, 'users', uid, 'contacts', id), {
-        ownerId: uid,
-        peerId: sanitizePeerId(c.peerId),
-        name: clampString(c.name, FIELD_LIMITS.contactNameMax),
-        role: clampString(c.role, FIELD_LIMITS.roleMax),
-        notes: clampString(c.notes, FIELD_LIMITS.notesMax),
-        favorite: Boolean(c.favorite),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+    await setDoc(doc(db, 'users', uid, 'whiteboards', id), {
+      ownerId: uid,
+      title: clampString(title, FIELD_LIMITS.whiteboardTitleMax) || 'Untitled Board',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
 
-    classes.slice(0, 3).forEach((cls, idx) => {
-      const id = `seed_class_${idx + 1}`;
-      batch.set(doc(db, 'users', uid, 'classes', id), {
-        ownerId: uid,
-        title: clampString(cls.title, FIELD_LIMITS.classTitleMax),
-        subject: clampString(cls.subject, FIELD_LIMITS.subjectMax),
-        instructor: clampString(cls.instructor, FIELD_LIMITS.instructorMax),
-        startTimeIso: clampString(cls.startTimeIso, FIELD_LIMITS.startTimeIsoMax),
-        durationMinutes: cls.durationMinutes,
-        reminderMinutes: cls.reminderMinutes,
-        peerRoomId: sanitizePeerId(cls.peerRoomId || userPeerId),
-        description: clampString(cls.description, FIELD_LIMITS.descriptionMax),
-        status: 'scheduled',
-        reminderAcked: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+export async function renameWhiteboardRecord(
+  uid: string,
+  boardId: string,
+  title: string
+): Promise<void> {
+  const path = `users/${uid}/whiteboards/${boardId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'whiteboards', boardId), {
+      title: clampString(title, FIELD_LIMITS.whiteboardTitleMax) || 'Untitled Board',
+      updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
 
+export async function loadWhiteboardElements(
+  uid: string,
+  boardId: string
+): Promise<WhiteboardElement[]> {
+  const path = `users/${uid}/whiteboards/${boardId}/elements`;
+  const q = query(
+    collection(db, 'users', uid, 'whiteboards', boardId, 'elements'),
+    where('ownerId', '==', uid),
+    where('boardId', '==', boardId),
+    limit(250)
+  );
+  try {
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId || uid),
+          boardId: String(data.boardId || boardId),
+          kind: data.kind as WhiteboardElement['kind'],
+          color: String(data.color || '#131619'),
+          strokeWidth: Number(data.strokeWidth || 3),
+          points: Array.isArray(data.points)
+            ? (data.points as WhiteboardElement['points'])
+            : [],
+          x1: Number(data.x1 || 0),
+          y1: Number(data.y1 || 0),
+          x2: Number(data.x2 || 0),
+          y2: Number(data.y2 || 0),
+          text: String(data.text || ''),
+          createdAtMs: toMillis(data.createdAt) || Date.now(),
+        };
+      })
+      .sort((a, b) => a.createdAtMs - b.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveWhiteboardElement(
+  uid: string,
+  boardId: string,
+  el: WhiteboardElement
+): Promise<void> {
+  const elementId = sanitizePeerId(el.id) || `el_${Date.now()}`;
+  const path = `users/${uid}/whiteboards/${boardId}/elements/${elementId}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'whiteboards', boardId, 'elements', elementId), {
+      ownerId: uid,
+      boardId,
+      kind: el.kind,
+      color: clampString(el.color, 24) || '#131619',
+      strokeWidth: Math.min(32, Math.max(1, Number(el.strokeWidth) || 3)),
+      points: downsamplePoints(el.points || [], FIELD_LIMITS.whiteboardMaxPoints),
+      x1: Number.isFinite(el.x1) ? el.x1 : 0,
+      y1: Number.isFinite(el.y1) ? el.y1 : 0,
+      x2: Number.isFinite(el.x2) ? el.x2 : 0,
+      y2: Number.isFinite(el.y2) ? el.y2 : 0,
+      text: clampString(el.text || '', FIELD_LIMITS.whiteboardTextMax),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteWhiteboardElement(
+  uid: string,
+  boardId: string,
+  elementId: string
+): Promise<void> {
+  const path = `users/${uid}/whiteboards/${boardId}/elements/${elementId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'whiteboards', boardId, 'elements', elementId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearWhiteboardElements(
+  uid: string,
+  boardId: string,
+  elementIds: string[]
+): Promise<void> {
+  if (elementIds.length === 0) return;
+  const path = `users/${uid}/whiteboards/${boardId}/elements`;
+  try {
+    const batch = writeBatch(db);
+    elementIds.slice(0, 400).forEach((elId) => {
+      batch.delete(doc(db, 'users', uid, 'whiteboards', boardId, 'elements', elId));
+    });
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteWhiteboardRecord(uid: string, boardId: string): Promise<void> {
+  const path = `users/${uid}/whiteboards/${boardId}`;
+  try {
+    const elemsSnap = await getDocs(
+      query(
+        collection(db, 'users', uid, 'whiteboards', boardId, 'elements'),
+        where('ownerId', '==', uid),
+        where('boardId', '==', boardId),
+        limit(400)
+      )
+    );
+    if (!elemsSnap.empty) {
+      const batch = writeBatch(db);
+      elemsSnap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+    await deleteDoc(doc(db, 'users', uid, 'whiteboards', boardId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

@@ -7,15 +7,27 @@ import type {
   PeerContact,
   UserProfile,
 } from '../types/workspace';
-import { isImageMimeType, isPeerWirePacket, type PeerWirePacket } from '../utils/transfer';
+import {
+  generateFourDigitPeerId,
+  isImageMimeType,
+  isPeerWirePacket,
+  type MeetingSignalKind,
+  type PeerWirePacket,
+} from '../utils/transfer';
 import { sanitizePeerId } from '../utils/validation';
+
+export interface MeetingReaction {
+  id: string;
+  senderName: string;
+  emoji: string;
+  createdAtMs: number;
+}
 
 interface UsePeerEngineParams {
   profile: UserProfile | null;
   contacts: PeerContact[];
-  initialConnections?: ActivePeerConnection[];
-  initialMessages?: Record<string, ChatMessage[]>;
   onPersistMessageMetadata?: (msg: ChatMessage) => void;
+  onWhiteboardPacket?: (packet: PeerWirePacket, fromPeerId: string) => void;
 }
 
 export interface PeerEngineState {
@@ -28,15 +40,30 @@ export interface PeerEngineState {
   activeCallPeerId: string | null;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  screenStream: MediaStream | null;
   audioMuted: boolean;
   videoMuted: boolean;
   screenSharing: boolean;
+  remoteScreenSharing: boolean;
+  handRaised: boolean;
+  remoteHandRaised: boolean;
+  reactions: MeetingReaction[];
+  audioDevices: MediaDeviceInfo[];
+  videoDevices: MediaDeviceInfo[];
+  selectedAudioDeviceId: string;
+  selectedVideoDeviceId: string;
+  isRecording: boolean;
   mediaNotice: string | null;
   connectToPeer: (peerId: string, meta?: { name?: string; role?: string }) => void;
   disconnectPeer: (peerId: string) => void;
   pingPeer: (peerId: string) => void;
   sendTextMessage: (peerId: string, text: string) => void;
   sendFileMessage: (peerId: string, file: File) => Promise<void>;
+  broadcastWhiteboardPacket: (
+    payload: Omit<PeerWirePacket, 'id' | 'senderPeerId' | 'senderName' | 'sentAtMs'>,
+    targetPeerId?: string
+  ) => number;
+  startInstantMeeting: (options?: { video?: boolean; audio?: boolean; shareScreen?: boolean }) => Promise<void>;
   startVideoCall: (peerId: string, options?: { video?: boolean; audio?: boolean }) => Promise<void>;
   answerIncomingCall: () => Promise<void>;
   declineIncomingCall: () => void;
@@ -44,13 +71,12 @@ export interface PeerEngineState {
   toggleAudio: () => void;
   toggleVideo: () => void;
   toggleScreenShare: () => Promise<void>;
+  switchAudioDevice: (deviceId: string) => Promise<void>;
+  switchVideoDevice: (deviceId: string) => Promise<void>;
+  toggleHandRaise: () => void;
+  sendReaction: (emoji: string) => void;
+  toggleRecording: () => void;
 }
-
-const DEMO_PEER_IDS = new Set([
-  'quorum-mentor-elena',
-  'quorum-mentor-marcus',
-  'quorum-peer-priya',
-]);
 
 function createFallbackPreviewStream(): MediaStream {
   const canvas = document.createElement('canvas');
@@ -72,29 +98,37 @@ function createFallbackPreviewStream(): MediaStream {
     ctx.font = '14px sans-serif';
     ctx.fillText('Audio & Screen Share remain active', 320, 272);
   }
-  const stream = canvas.captureStream ? canvas.captureStream(5) : new MediaStream();
-  return stream;
+  return canvas.captureStream ? canvas.captureStream(5) : new MediaStream();
 }
 
 export function usePeerEngine({
   profile,
   contacts,
-  initialConnections = [],
-  initialMessages = {},
   onPersistMessageMetadata,
+  onWhiteboardPacket,
 }: UsePeerEngineParams): PeerEngineState {
   const [signalingState, setSignalingState] = useState<'idle' | 'connecting' | 'ready' | 'offline'>('idle');
   const [activePeerId, setActivePeerId] = useState<string>('');
   const [signalingError, setSignalingError] = useState<string | null>(null);
-  const [connections, setConnections] = useState<ActivePeerConnection[]>(initialConnections);
-  const [messagesByPeer, setMessagesByPeer] = useState<Record<string, ChatMessage[]>>(initialMessages);
+  const [connections, setConnections] = useState<ActivePeerConnection[]>([]);
+  const [messagesByPeer, setMessagesByPeer] = useState<Record<string, ChatMessage[]>>({});
   const [incomingCall, setIncomingCall] = useState<IncomingCallAlert | null>(null);
   const [activeCallPeerId, setActiveCallPeerId] = useState<string | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [audioMuted, setAudioMuted] = useState(false);
   const [videoMuted, setVideoMuted] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
+  const [remoteScreenSharing, setRemoteScreenSharing] = useState(false);
+  const [handRaised, setHandRaised] = useState(false);
+  const [remoteHandRaised, setRemoteHandRaised] = useState(false);
+  const [reactions, setReactions] = useState<MeetingReaction[]>([]);
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState('');
+  const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
 
   const peerRef = useRef<Peer | null>(null);
@@ -102,27 +136,40 @@ export function usePeerEngine({
   const mediaCallRef = useRef<MediaConnection | null>(null);
   const pendingIncomingCallRef = useRef<MediaConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
   const pingSentAtRef = useRef<Map<string, number>>(new Map());
   const contactsRef = useRef<PeerContact[]>(contacts);
   const profileRef = useRef<UserProfile | null>(profile);
   const persistCallbackRef = useRef(onPersistMessageMetadata);
+  const whiteboardCallbackRef = useRef(onWhiteboardPacket);
 
   contactsRef.current = contacts;
   profileRef.current = profile;
   persistCallbackRef.current = onPersistMessageMetadata;
+  whiteboardCallbackRef.current = onWhiteboardPacket;
 
-  useEffect(() => {
-    if (initialConnections.length > 0 && connections.length === 0) {
-      setConnections(initialConnections);
-    }
-  }, [initialConnections, connections.length]);
+  const pushReaction = useCallback((senderName: string, emoji: string) => {
+    const id = `react_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const entry: MeetingReaction = { id, senderName, emoji, createdAtMs: Date.now() };
+    setReactions((prev) => [...prev.slice(-8), entry]);
+    window.setTimeout(() => {
+      setReactions((prev) => prev.filter((r) => r.id !== id));
+    }, 3200);
+  }, []);
 
-  useEffect(() => {
-    if (Object.keys(initialMessages).length > 0 && Object.keys(messagesByPeer).length === 0) {
-      setMessagesByPeer(initialMessages);
+  const refreshMediaDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setAudioDevices(devices.filter((d) => d.kind === 'audioinput'));
+      setVideoDevices(devices.filter((d) => d.kind === 'videoinput'));
+    } catch {
+      // Ignore enumerateDevices denial
     }
-  }, [initialMessages, messagesByPeer]);
+  }, []);
 
   const resolvePeerMeta = useCallback((peerId: string) => {
     const found = contactsRef.current.find((c) => c.peerId === peerId);
@@ -161,7 +208,6 @@ export function usePeerEngine({
               latencyMs: patch.latencyMs ?? null,
               bytesTransferred: patch.bytesTransferred ?? 0,
               connectedAtMs: patch.connectedAtMs ?? Date.now(),
-              isLoopbackDemo: patch.isLoopbackDemo,
             },
             ...prev,
           ];
@@ -183,7 +229,6 @@ export function usePeerEngine({
         role: meta?.role,
         state: conn.open ? 'connected' : 'connecting',
         dataChannelOpen: conn.open,
-        isLoopbackDemo: false,
       });
 
       const sendHandshakeAndPing = () => {
@@ -204,7 +249,7 @@ export function usePeerEngine({
         const pingPacket: PeerWirePacket = {
           type: 'ping',
           id: `ping_${Date.now()}`,
-          senderPeerId: me?.peerId || activePeerId,
+          senderPeerId: me?.peerId || remotePeerId,
           senderName: me?.displayName || 'Peer',
           sentAtMs: Date.now(),
         };
@@ -240,7 +285,7 @@ export function usePeerEngine({
           conn.send({
             type: 'pong',
             id: `pong_${Date.now()}`,
-            senderPeerId: me?.peerId || activePeerId,
+            senderPeerId: me?.peerId || remotePeerId,
             senderName: me?.displayName || 'Peer',
             sentAtMs: raw.sentAtMs,
           } satisfies PeerWirePacket);
@@ -252,6 +297,28 @@ export function usePeerEngine({
           if (startedAt !== undefined) {
             const rtt = Math.max(1, Math.round(performance.now() - startedAt));
             upsertConnection(remotePeerId, { latencyMs: rtt });
+          }
+          return;
+        }
+
+        if (raw.type === 'wb-add' || raw.type === 'wb-remove' || raw.type === 'wb-clear') {
+          whiteboardCallbackRef.current?.(raw, remotePeerId);
+          return;
+        }
+
+        if (raw.type === 'meeting-signal' && raw.signal) {
+          if (raw.signal === 'hand-raise') {
+            setRemoteHandRaised(true);
+          } else if (raw.signal === 'hand-lower') {
+            setRemoteHandRaised(false);
+          } else if (raw.signal === 'screen-start') {
+            setRemoteScreenSharing(true);
+            upsertConnection(remotePeerId, { screenSharing: true });
+          } else if (raw.signal === 'screen-stop') {
+            setRemoteScreenSharing(false);
+            upsertConnection(remotePeerId, { screenSharing: false });
+          } else if (raw.signal === 'reaction' && raw.reactionEmoji) {
+            pushReaction(raw.senderName || remotePeerId, raw.reactionEmoji);
           }
           return;
         }
@@ -272,11 +339,13 @@ export function usePeerEngine({
           };
           appendMessage(remotePeerId, msg);
           persistCallbackRef.current?.(msg);
-          upsertConnection(remotePeerId, {
-            bytesTransferred:
-              (connections.find((c) => c.peerId === remotePeerId)?.bytesTransferred || 0) +
-              raw.text.length,
-          });
+          setConnections((prev) =>
+            prev.map((c) =>
+              c.peerId === remotePeerId
+                ? { ...c, bytesTransferred: c.bytesTransferred + raw.text!.length }
+                : c
+            )
+          );
           return;
         }
 
@@ -334,13 +403,14 @@ export function usePeerEngine({
         });
       });
     },
-    [activePeerId, appendMessage, connections, upsertConnection]
+    [appendMessage, pushReaction, upsertConnection]
   );
 
   // Initialize PeerJS client when profile.peerId is available
   useEffect(() => {
     if (!profile?.peerId) {
       setSignalingState('idle');
+      setActivePeerId('');
       return;
     }
 
@@ -352,9 +422,7 @@ export function usePeerEngine({
 
     let peer: Peer | null = null;
     try {
-      peer = new Peer(desiredId, {
-        debug: 0,
-      });
+      peer = new Peer(desiredId, { debug: 0 });
     } catch (err) {
       setSignalingState('offline');
       setSignalingError(err instanceof Error ? err.message : 'Unable to start PeerJS client');
@@ -386,9 +454,8 @@ export function usePeerEngine({
 
     peer.on('error', (err: { type?: string; message?: string }) => {
       if (err.type === 'unavailable-id') {
-        // Fallback to a unique suffix so local tabs don't collide
-        const fallbackId = `${desiredId}-${Math.random().toString(36).slice(2, 5)}`;
-        setSignalingError(`Peer ID "${desiredId}" was already active; listening as "${fallbackId}".`);
+        const fallbackId = generateFourDigitPeerId();
+        setSignalingError(`Peer code "${desiredId}" was active elsewhere; listening as "${fallbackId}".`);
         peer?.destroy();
         const retryPeer = new Peer(fallbackId, { debug: 0 });
         peerRef.current = retryPeer;
@@ -420,7 +487,7 @@ export function usePeerEngine({
 
       if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') {
         setSignalingState('offline');
-        setSignalingError('PeerJS signaling server unreachable; simulated demo peers remain active.');
+        setSignalingError('PeerJS signaling server unreachable. Check your network connection.');
       }
     });
 
@@ -442,21 +509,8 @@ export function usePeerEngine({
       const peerId = sanitizePeerId(rawPeerId);
       if (!peerId) return;
 
-      if (DEMO_PEER_IDS.has(peerId) || signalingState === 'offline') {
-        upsertConnection(peerId, {
-          name: meta?.name,
-          role: meta?.role,
-          state: 'connected',
-          dataChannelOpen: true,
-          latencyMs: 22 + Math.floor(Math.random() * 18),
-          connectedAtMs: Date.now(),
-          isLoopbackDemo: DEMO_PEER_IDS.has(peerId),
-        });
-        return;
-      }
-
       const peer = peerRef.current;
-      if (!peer || peer.destroyed) {
+      if (!peer || peer.destroyed || signalingState === 'offline') {
         upsertConnection(peerId, {
           name: meta?.name,
           role: meta?.role,
@@ -505,18 +559,9 @@ export function usePeerEngine({
           senderName: profileRef.current?.displayName || 'Me',
           sentAtMs: Date.now(),
         } satisfies PeerWirePacket);
-        return;
-      }
-
-      // Loopback demo ping update
-      const target = connections.find((c) => c.peerId === peerId);
-      if (target?.isLoopbackDemo && target.state === 'connected') {
-        upsertConnection(peerId, {
-          latencyMs: 18 + Math.floor(Math.random() * 20),
-        });
       }
     },
-    [activePeerId, connections, upsertConnection]
+    [activePeerId]
   );
 
   const sendTextMessage = useCallback(
@@ -561,29 +606,8 @@ export function usePeerEngine({
             : c
         )
       );
-
-      // Gentle simulated reply only for built-in demo mentor contacts
-      if (DEMO_PEER_IDS.has(peerId) && !conn?.open) {
-        const meta = resolvePeerMeta(peerId);
-        window.setTimeout(() => {
-          const reply: ChatMessage = {
-            id: `reply_${Date.now()}`,
-            ownerId: me?.uid || 'local',
-            peerId,
-            sender: 'peer',
-            senderName: meta.name,
-            kind: 'text',
-            text: `Received "${trimmed.slice(0, 48)}${trimmed.length > 48 ? '...' : ''}". Ready whenever you want to start the PeerJS call.`,
-            fileName: '',
-            fileSize: 0,
-            mimeType: '',
-            timestampMs: Date.now(),
-          };
-          appendMessage(peerId, reply);
-        }, 650);
-      }
     },
-    [activePeerId, appendMessage, resolvePeerMeta]
+    [activePeerId, appendMessage]
   );
 
   const sendFileMessage = useCallback(
@@ -642,31 +666,166 @@ export function usePeerEngine({
     [activePeerId, appendMessage]
   );
 
-  const acquireLocalMedia = useCallback(async (video: boolean, audio: boolean) => {
-    setMediaNotice(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setMediaNotice('Browser media capture is unavailable here; using fallback preview.');
-      return createFallbackPreviewStream();
+  const broadcastWhiteboardPacket = useCallback(
+    (
+      payload: Omit<PeerWirePacket, 'id' | 'senderPeerId' | 'senderName' | 'sentAtMs'>,
+      targetPeerId?: string
+    ): number => {
+      const me = profileRef.current;
+      const packet: PeerWirePacket = {
+        ...payload,
+        id: `wb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        senderPeerId: activePeerId || me?.peerId || 'self',
+        senderName: me?.displayName || 'Peer',
+        sentAtMs: Date.now(),
+      };
+
+      let sent = 0;
+      if (targetPeerId) {
+        const conn = dataConnsRef.current.get(targetPeerId);
+        if (conn && conn.open) {
+          conn.send(packet);
+          sent = 1;
+        }
+        return sent;
+      }
+
+      dataConnsRef.current.forEach((conn) => {
+        if (conn.open) {
+          conn.send(packet);
+          sent += 1;
+        }
+      });
+      return sent;
+    },
+    [activePeerId]
+  );
+
+  const sendMeetingSignal = useCallback(
+    (signal: MeetingSignalKind, reactionEmoji?: string) => {
+      const me = profileRef.current;
+      const packet: PeerWirePacket = {
+        type: 'meeting-signal',
+        id: `sig_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        senderPeerId: activePeerId || me?.peerId || 'self',
+        senderName: me?.displayName || 'Peer',
+        sentAtMs: Date.now(),
+        signal,
+        reactionEmoji,
+      };
+      if (activeCallPeerId) {
+        const target = dataConnsRef.current.get(activeCallPeerId);
+        if (target && target.open) {
+          target.send(packet);
+          return;
+        }
+      }
+      dataConnsRef.current.forEach((conn) => {
+        if (conn.open) conn.send(packet);
+      });
+    },
+    [activeCallPeerId, activePeerId]
+  );
+
+  const acquireLocalMedia = useCallback(
+    async (
+      video: boolean,
+      audio: boolean,
+      deviceOverrides?: { audioDeviceId?: string; videoDeviceId?: string }
+    ) => {
+      setMediaNotice(null);
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setMediaNotice('Browser media capture is unavailable here; using fallback preview.');
+        return createFallbackPreviewStream();
+      }
+      try {
+        const videoConstraint: boolean | MediaTrackConstraints = video
+          ? deviceOverrides?.videoDeviceId
+            ? { deviceId: { exact: deviceOverrides.videoDeviceId } }
+            : true
+          : false;
+        const audioConstraint: boolean | MediaTrackConstraints = audio
+          ? deviceOverrides?.audioDeviceId
+            ? { deviceId: { exact: deviceOverrides.audioDeviceId } }
+            : true
+          : false;
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraint,
+          audio: audioConstraint,
+        });
+        const vTrack = stream.getVideoTracks()[0];
+        const aTrack = stream.getAudioTracks()[0];
+        if (vTrack?.getSettings().deviceId) {
+          setSelectedVideoDeviceId(vTrack.getSettings().deviceId!);
+        }
+        if (aTrack?.getSettings().deviceId) {
+          setSelectedAudioDeviceId(aTrack.getSettings().deviceId!);
+        }
+        void refreshMediaDevices();
+        return stream;
+      } catch {
+        setMediaNotice('Camera or microphone permission unavailable; using fallback preview.');
+        return createFallbackPreviewStream();
+      }
+    },
+    [refreshMediaDevices]
+  );
+
+  const stopRecording = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
     }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video, audio });
-      return stream;
-    } catch {
-      setMediaNotice('Camera or microphone permission unavailable; using fallback preview.');
-      return createFallbackPreviewStream();
-    }
+    mediaRecorderRef.current = null;
+    setIsRecording(false);
   }, []);
 
+  const stopScreenShareInternal = useCallback(async () => {
+    screenTrackRef.current?.stop();
+    screenTrackRef.current = null;
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    setScreenStream(null);
+    setScreenSharing(false);
+
+    const pc = (mediaCallRef.current as unknown as { peerConnection?: RTCPeerConnection })
+      ?.peerConnection;
+    const camTrack = localStreamRef.current?.getVideoTracks()[0] || null;
+    if (pc && camTrack) {
+      const sender = pc.getSenders().find((s) => s.track?.kind === 'video' || s.track === null);
+      if (sender) {
+        try {
+          await sender.replaceTrack(camTrack);
+        } catch {
+          // Ignore replaceTrack failure if connection closed
+        }
+      }
+    }
+
+    if (activeCallPeerId) {
+      upsertConnection(activeCallPeerId, { screenSharing: false });
+      sendMeetingSignal('screen-stop');
+    }
+  }, [activeCallPeerId, sendMeetingSignal, upsertConnection]);
+
   const endCall = useCallback(() => {
+    stopRecording();
     mediaCallRef.current?.close();
     mediaCallRef.current = null;
     screenTrackRef.current?.stop();
     screenTrackRef.current = null;
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     setLocalStream(null);
     setRemoteStream(null);
+    setScreenStream(null);
     setScreenSharing(false);
+    setRemoteScreenSharing(false);
+    setHandRaised(false);
+    setRemoteHandRaised(false);
     setAudioMuted(false);
     setVideoMuted(false);
 
@@ -674,10 +833,82 @@ export function usePeerEngine({
       upsertConnection(activeCallPeerId, { mediaActive: false, screenSharing: false });
     }
     setActiveCallPeerId(null);
-  }, [activeCallPeerId, upsertConnection]);
+  }, [activeCallPeerId, stopRecording, upsertConnection]);
+
+  const toggleScreenShare = useCallback(async () => {
+    if (screenSharing) {
+      await stopScreenShareInternal();
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setMediaNotice('Screen sharing is not supported in this browser context.');
+      return;
+    }
+
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: true,
+      });
+      const screenTrack = displayStream.getVideoTracks()[0];
+      if (!screenTrack) return;
+
+      screenStreamRef.current = displayStream;
+      screenTrackRef.current = screenTrack;
+      setScreenStream(displayStream);
+      setScreenSharing(true);
+      setMediaNotice(null);
+
+      if (activeCallPeerId) {
+        upsertConnection(activeCallPeerId, { screenSharing: true });
+        sendMeetingSignal('screen-start');
+      }
+
+      const pc = (mediaCallRef.current as unknown as { peerConnection?: RTCPeerConnection })
+        ?.peerConnection;
+      if (pc) {
+        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (sender) {
+          await sender.replaceTrack(screenTrack);
+        }
+      }
+
+      screenTrack.onended = () => {
+        void stopScreenShareInternal();
+      };
+    } catch {
+      setMediaNotice('Screen sharing was cancelled or blocked.');
+    }
+  }, [activeCallPeerId, screenSharing, sendMeetingSignal, stopScreenShareInternal, upsertConnection]);
+
+  const startInstantMeeting = useCallback(
+    async (options?: { video?: boolean; audio?: boolean; shareScreen?: boolean }) => {
+      const roomCode = activePeerId || profileRef.current?.peerId || generateFourDigitPeerId();
+      const wantVideo = options?.video ?? true;
+      const wantAudio = options?.audio ?? true;
+      const stream = await acquireLocalMedia(wantVideo, wantAudio);
+
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = stream;
+      setLocalStream(stream);
+      setActiveCallPeerId(roomCode);
+      setAudioMuted(!wantAudio);
+      setVideoMuted(!wantVideo);
+      setHandRaised(false);
+      setRemoteHandRaised(false);
+
+      if (options?.shareScreen) {
+        await toggleScreenShare();
+      }
+    },
+    [acquireLocalMedia, activePeerId, toggleScreenShare]
+  );
 
   const startVideoCall = useCallback(
-    async (peerId: string, options?: { video?: boolean; audio?: boolean }) => {
+    async (rawPeerId: string, options?: { video?: boolean; audio?: boolean }) => {
+      const peerId = sanitizePeerId(rawPeerId);
+      if (!peerId) return;
       const wantVideo = options?.video ?? true;
       const wantAudio = options?.audio ?? true;
       const stream = await acquireLocalMedia(wantVideo, wantAudio);
@@ -688,23 +919,31 @@ export function usePeerEngine({
       setActiveCallPeerId(peerId);
       setAudioMuted(!wantAudio);
       setVideoMuted(!wantVideo);
+      setHandRaised(false);
+      setRemoteHandRaised(false);
+      setRemoteScreenSharing(false);
 
       upsertConnection(peerId, {
-        state: 'connected',
+        state: 'connecting',
         mediaActive: true,
-        isLoopbackDemo: DEMO_PEER_IDS.has(peerId),
       });
 
       const peer = peerRef.current;
-      if (peer && !peer.destroyed && !DEMO_PEER_IDS.has(peerId)) {
+      if (peer && !peer.destroyed) {
         try {
+          if (!dataConnsRef.current.get(peerId)?.open) {
+            const dataConn = peer.connect(peerId, { reliable: true });
+            wireDataConnection(dataConn);
+          }
           const call = peer.call(peerId, stream);
           mediaCallRef.current = call;
           call.on('stream', (remote) => {
             setRemoteStream(remote);
+            upsertConnection(peerId, { state: 'connected', mediaActive: true });
           });
           call.on('close', () => {
             setRemoteStream(null);
+            setRemoteScreenSharing(false);
           });
           call.on('error', () => {
             setMediaNotice('Peer media session ended or peer is unreachable.');
@@ -714,7 +953,7 @@ export function usePeerEngine({
         }
       }
     },
-    [acquireLocalMedia, upsertConnection]
+    [acquireLocalMedia, upsertConnection, wireDataConnection]
   );
 
   const answerIncomingCall = useCallback(async () => {
@@ -732,7 +971,6 @@ export function usePeerEngine({
     upsertConnection(call.peer, {
       state: 'connected',
       mediaActive: true,
-      isLoopbackDemo: false,
     });
 
     call.answer(stream);
@@ -752,70 +990,152 @@ export function usePeerEngine({
 
   const toggleAudio = useCallback(() => {
     const stream = localStreamRef.current;
-    if (!stream) return;
     const nextMuted = !audioMuted;
-    stream.getAudioTracks().forEach((track) => {
-      track.enabled = !nextMuted;
-    });
+    if (stream) {
+      stream.getAudioTracks().forEach((track) => {
+        track.enabled = !nextMuted;
+      });
+    }
     setAudioMuted(nextMuted);
   }, [audioMuted]);
 
   const toggleVideo = useCallback(() => {
     const stream = localStreamRef.current;
-    if (!stream) return;
     const nextMuted = !videoMuted;
-    stream.getVideoTracks().forEach((track) => {
-      track.enabled = !nextMuted;
-    });
+    if (stream) {
+      stream.getVideoTracks().forEach((track) => {
+        track.enabled = !nextMuted;
+      });
+    }
     setVideoMuted(nextMuted);
   }, [videoMuted]);
 
-  const toggleScreenShare = useCallback(async () => {
-    if (screenSharing) {
-      screenTrackRef.current?.stop();
-      screenTrackRef.current = null;
-      setScreenSharing(false);
-      if (activeCallPeerId) {
-        upsertConnection(activeCallPeerId, { screenSharing: false });
+  const switchAudioDevice = useCallback(
+    async (deviceId: string) => {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      try {
+        const nextStream = await navigator.mediaDevices.getUserMedia({
+          audio: { deviceId: { exact: deviceId } },
+        });
+        const newAudioTrack = nextStream.getAudioTracks()[0];
+        if (!newAudioTrack) return;
+        newAudioTrack.enabled = !audioMuted;
+
+        const current = localStreamRef.current;
+        if (current) {
+          current.getAudioTracks().forEach((t) => {
+            t.stop();
+            current.removeTrack(t);
+          });
+          current.addTrack(newAudioTrack);
+        }
+        const pc = (mediaCallRef.current as unknown as { peerConnection?: RTCPeerConnection })
+          ?.peerConnection;
+        if (pc) {
+          const sender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+          if (sender) await sender.replaceTrack(newAudioTrack);
+        }
+        setSelectedAudioDeviceId(deviceId);
+      } catch {
+        setMediaNotice('Unable to switch microphone.');
       }
+    },
+    [audioMuted]
+  );
+
+  const switchVideoDevice = useCallback(
+    async (deviceId: string) => {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      try {
+        const nextStream = await navigator.mediaDevices.getUserMedia({
+          video: { deviceId: { exact: deviceId } },
+        });
+        const newVideoTrack = nextStream.getVideoTracks()[0];
+        if (!newVideoTrack) return;
+        newVideoTrack.enabled = !videoMuted;
+
+        const current = localStreamRef.current;
+        if (current) {
+          current.getVideoTracks().forEach((t) => {
+            t.stop();
+            current.removeTrack(t);
+          });
+          current.addTrack(newVideoTrack);
+          setLocalStream(new MediaStream(current.getTracks()));
+        }
+        if (!screenSharing) {
+          const pc = (mediaCallRef.current as unknown as { peerConnection?: RTCPeerConnection })
+            ?.peerConnection;
+          if (pc) {
+            const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+            if (sender) await sender.replaceTrack(newVideoTrack);
+          }
+        }
+        setSelectedVideoDeviceId(deviceId);
+      } catch {
+        setMediaNotice('Unable to switch camera.');
+      }
+    },
+    [screenSharing, videoMuted]
+  );
+
+  const toggleHandRaise = useCallback(() => {
+    const next = !handRaised;
+    setHandRaised(next);
+    sendMeetingSignal(next ? 'hand-raise' : 'hand-lower');
+  }, [handRaised, sendMeetingSignal]);
+
+  const sendReaction = useCallback(
+    (emoji: string) => {
+      const me = profileRef.current;
+      pushReaction(me?.displayName || 'You', emoji);
+      sendMeetingSignal('reaction', emoji);
+    },
+    [pushReaction, sendMeetingSignal]
+  );
+
+  const toggleRecording = useCallback(() => {
+    if (isRecording) {
+      stopRecording();
       return;
     }
 
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      setMediaNotice('Screen sharing is not supported in this browser context.');
+    const sourceStream = screenStreamRef.current || remoteStream || localStreamRef.current;
+    if (!sourceStream || typeof MediaRecorder === 'undefined') {
+      setMediaNotice('Meeting recording is unavailable in this browser.');
       return;
     }
 
     try {
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-      const screenTrack = displayStream.getVideoTracks()[0];
-      if (!screenTrack) return;
-
-      screenTrackRef.current = screenTrack;
-      setScreenSharing(true);
-      if (activeCallPeerId) {
-        upsertConnection(activeCallPeerId, { screenSharing: true });
-      }
-
-      const pc = (mediaCallRef.current as unknown as { peerConnection?: RTCPeerConnection })
-        ?.peerConnection;
-      if (pc) {
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (sender) {
-          await sender.replaceTrack(screenTrack);
-        }
-      }
-
-      screenTrack.onended = () => {
-        setScreenSharing(false);
-        if (activeCallPeerId) {
-          upsertConnection(activeCallPeerId, { screenSharing: false });
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : 'video/webm';
+      const recorder = new MediaRecorder(sourceStream, { mimeType });
+      recordingChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordingChunksRef.current.push(ev.data);
         }
       };
+      recorder.onstop = () => {
+        if (recordingChunksRef.current.length === 0) return;
+        const blob = new Blob(recordingChunksRef.current, { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `quorum-meeting-${activeCallPeerId || 'session'}-${Date.now()}.webm`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        recordingChunksRef.current = [];
+      };
+      recorder.start(1000);
+      mediaRecorderRef.current = recorder;
+      setIsRecording(true);
+      setMediaNotice(null);
     } catch {
-      setMediaNotice('Screen sharing was cancelled or blocked.');
+      setMediaNotice('Unable to start meeting recording for this stream.');
     }
-  }, [activeCallPeerId, screenSharing, upsertConnection]);
+  }, [activeCallPeerId, isRecording, remoteStream, stopRecording]);
 
   return {
     signalingState,
@@ -827,15 +1147,27 @@ export function usePeerEngine({
     activeCallPeerId,
     localStream,
     remoteStream,
+    screenStream,
     audioMuted,
     videoMuted,
     screenSharing,
+    remoteScreenSharing,
+    handRaised,
+    remoteHandRaised,
+    reactions,
+    audioDevices,
+    videoDevices,
+    selectedAudioDeviceId,
+    selectedVideoDeviceId,
+    isRecording,
     mediaNotice,
     connectToPeer,
     disconnectPeer,
     pingPeer,
     sendTextMessage,
     sendFileMessage,
+    broadcastWhiteboardPacket,
+    startInstantMeeting,
     startVideoCall,
     answerIncomingCall,
     declineIncomingCall,
@@ -843,5 +1175,10 @@ export function usePeerEngine({
     toggleAudio,
     toggleVideo,
     toggleScreenShare,
+    switchAudioDevice,
+    switchVideoDevice,
+    toggleHandRaise,
+    sendReaction,
+    toggleRecording,
   };
 }

@@ -13,14 +13,19 @@ test('firestore rules enforce email_verified, PII isolation, and no blanket sign
   assert.match(rules, /request\.auth\.token\.email_verified == true/);
   assert.doesNotMatch(rules, /allow read: if isSignedIn\(\);/);
   assert.match(rules, /match \/users\/\{userId\}[\s\S]*allow list: if false;/);
+  assert.match(rules, /match \/emailDirectory\/\{emailHash\}[\s\S]*allow list: if false;/);
 });
 
-test('firestore rules enforce validation helpers, immutable createdAt, terminal state lock, and master gate', () => {
+test('firestore rules enforce validation helpers, immutable createdAt, terminal state lock, and master gates', () => {
   assert.match(rules, /function isValidUserProfile/);
+  assert.match(rules, /function isValidDirectoryEntry/);
   assert.match(rules, /function isValidPeerContact/);
   assert.match(rules, /function isValidScheduledClass/);
   assert.match(rules, /function isValidChatRecord/);
+  assert.match(rules, /function isValidWhiteboard/);
+  assert.match(rules, /function isValidWhiteboardElement/);
   assert.match(rules, /existing\(\)\.status != 'completed'/);
   assert.match(rules, /userExists\(userId\)/);
+  assert.match(rules, /boardExists\(userId, boardId\)/);
   assert.match(rules, /incoming\(\)\.createdAt == request\.time/);
 });
