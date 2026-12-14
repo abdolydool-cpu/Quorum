@@ -1,0 +1,290 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, PeerJS identity, and workspace preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified Google account email."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "User display name shown in calls and chats."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Workspace role or title."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Cohort, department, or team name."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 280,
+          "description": "Short profile biography."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["available", "in-class", "busy", "away"],
+          "description": "Current presence status."
+        },
+        "peerId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Stable PeerJS identifier for WebRTC calls and data."
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether class reminder alerts are enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "status",
+        "peerId",
+        "notificationsEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PeerContact": {
+      "title": "PeerContact",
+      "description": "Saved PeerJS contact entry in a user's workspace directory.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "peerId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "favorite": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "peerId",
+        "name",
+        "favorite",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScheduledClass": {
+      "title": "ScheduledClass",
+      "description": "Scheduled class session with PeerJS room ID and reminder lead time.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "instructor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "startTimeIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "reminderMinutes": {
+          "type": "integer"
+        },
+        "peerRoomId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "status": {
+          "type": "string",
+          "enum": ["scheduled", "live", "completed", "cancelled"]
+        },
+        "reminderAcked": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "subject",
+        "instructor",
+        "startTimeIso",
+        "durationMinutes",
+        "reminderMinutes",
+        "peerRoomId",
+        "status",
+        "reminderAcked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatRecord": {
+      "title": "ChatRecord",
+      "description": "Compact text or transfer metadata message stored for a peer conversation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "peerId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sender": {
+          "type": "string",
+          "enum": ["self", "peer"]
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["text", "image", "file", "system"]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "fileSize": {
+          "type": "integer"
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "peerId",
+        "sender",
+        "kind",
+        "text",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and PeerJS identity owned by userId."
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/PeerContact" },
+      "description": "Saved PeerJS contacts belonging to userId."
+    },
+    "/users/{userId}/classes/{classId}": {
+      "schema": { "$ref": "#/entities/ScheduledClass" },
+      "description": "Scheduled classes and reminder settings belonging to userId."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatRecord" },
+      "description": "Chat text and file-transfer metadata history belonging to userId."
+    }
+  }
+}

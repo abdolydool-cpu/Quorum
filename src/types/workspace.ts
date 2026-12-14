@@ -1,0 +1,99 @@
+export type UserStatus = 'available' | 'in-class' | 'busy' | 'away';
+
+export type WorkspaceView =
+  | 'overview'
+  | 'connections'
+  | 'chat'
+  | 'schedule'
+  | 'call'
+  | 'profile';
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  role: string;
+  department: string;
+  bio: string;
+  status: UserStatus;
+  peerId: string;
+  notificationsEnabled: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PeerContact {
+  id: string;
+  ownerId: string;
+  peerId: string;
+  name: string;
+  role: string;
+  notes: string;
+  favorite: boolean;
+  avatarUrl?: string;
+  isDemo?: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type ClassStatus = 'scheduled' | 'live' | 'completed' | 'cancelled';
+
+export interface ScheduledClass {
+  id: string;
+  ownerId: string;
+  title: string;
+  subject: string;
+  instructor: string;
+  startTimeIso: string;
+  durationMinutes: number;
+  reminderMinutes: number;
+  peerRoomId: string;
+  description: string;
+  status: ClassStatus;
+  reminderAcked: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type ChatKind = 'text' | 'image' | 'file' | 'system';
+
+export interface ChatMessage {
+  id: string;
+  ownerId: string;
+  peerId: string;
+  sender: 'self' | 'peer';
+  senderName: string;
+  kind: ChatKind;
+  text: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  previewUrl?: string;
+  downloadUrl?: string;
+  timestampMs: number;
+  transferProgress?: number;
+}
+
+export type PeerConnectionState = 'connecting' | 'connected' | 'disconnected' | 'error';
+
+export interface ActivePeerConnection {
+  peerId: string;
+  name: string;
+  role: string;
+  state: PeerConnectionState;
+  dataChannelOpen: boolean;
+  mediaActive: boolean;
+  screenSharing: boolean;
+  latencyMs: number | null;
+  bytesTransferred: number;
+  connectedAtMs: number;
+  isLoopbackDemo?: boolean;
+}
+
+export interface IncomingCallAlert {
+  callerPeerId: string;
+  callerName: string;
+  hasVideo: boolean;
+  receivedAtMs: number;
+}

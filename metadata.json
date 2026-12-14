@@ -1,0 +1,6 @@
+{
+  "name": "Quorum",
+  "description": "Lightweight peer-to-peer video classes, active connection management, class scheduling with reminders, and file sharing.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
