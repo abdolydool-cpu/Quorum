@@ -11,7 +11,7 @@ A lightweight, GitHub-Pages-compatible peer-to-peer workspace for video calling,
 
 ## Local Development & GitHub Pages
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run dev
 ```
 
