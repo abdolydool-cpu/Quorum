@@ -406,6 +406,67 @@
         "text",
         "createdAt"
       ]
+    },
+    "MeetingNoteDoc": {
+      "title": "MeetingNoteDoc",
+      "description": "Structured auto-generated meeting notes, action items, and transcript summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "actionItems": {
+          "type": "array"
+        },
+        "transcript": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "participantCount": {
+          "type": "integer"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "roomCode",
+        "title",
+        "summary",
+        "actionItems",
+        "transcript",
+        "participantCount",
+        "durationSeconds",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -436,6 +497,10 @@
     "/users/{userId}/whiteboards/{boardId}/elements/{elementId}": {
       "schema": { "$ref": "#/entities/WhiteboardElementDoc" },
       "description": "Vector strokes and shapes for a whiteboard belonging to userId."
+    },
+    "/users/{userId}/meetingNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/MeetingNoteDoc" },
+      "description": "Saved auto-generated meeting notes and transcripts belonging to userId."
     }
   }
 }

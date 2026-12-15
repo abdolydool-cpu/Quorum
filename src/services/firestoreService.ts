@@ -22,6 +22,7 @@ import type {
   ChatMessage,
   ClassStatus,
   DirectoryEntry,
+  MeetingNote,
   PeerContact,
   ScheduledClass,
   UserProfile,
@@ -453,6 +454,43 @@ export async function recordChatMetadata(uid: string, msg: ChatMessage): Promise
   }
 }
 
+export async function loadRecentMessages(uid: string): Promise<ChatMessage[]> {
+  const path = `users/${uid}/messages`;
+  const q = query(
+    collection(db, 'users', uid, 'messages'),
+    where('ownerId', '==', uid),
+    limit(150)
+  );
+  try {
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const sender: ChatMessage['sender'] = data.sender === 'peer' ? 'peer' : 'self';
+        const rawKind = String(data.kind || 'text');
+        const kind: ChatMessage['kind'] =
+          rawKind === 'image' || rawKind === 'file' || rawKind === 'system' ? rawKind : 'text';
+        const peerId = String(data.peerId || '');
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId || uid),
+          peerId,
+          sender,
+          senderName: sender === 'self' ? 'You' : peerId || 'Peer',
+          kind,
+          text: String(data.text || ''),
+          fileName: String(data.fileName || ''),
+          fileSize: Number(data.fileSize || 0),
+          mimeType: String(data.mimeType || ''),
+          timestampMs: toMillis(data.createdAt) || Date.now(),
+        };
+      })
+      .sort((a, b) => a.timestampMs - b.timestampMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 // Whiteboards & Vector Elements
 export function subscribeWhiteboards(
   uid: string,
@@ -630,5 +668,98 @@ export async function deleteWhiteboardRecord(uid: string, boardId: string): Prom
     await deleteDoc(doc(db, 'users', uid, 'whiteboards', boardId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveMeetingNoteRecord(uid: string, note: MeetingNote): Promise<void> {
+  const noteId = sanitizePeerId(note.id) || `note_${Date.now()}`;
+  const path = `users/${uid}/meetingNotes/${noteId}`;
+  const ref = doc(db, 'users', uid, 'meetingNotes', noteId);
+  const actionItems = note.actionItems
+    .slice(0, 40)
+    .map((item) => clampString(`${item.done ? '[x]' : '[ ]'} ${item.assignee}: ${item.text}`, 240));
+
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        ownerId: uid,
+        roomCode: sanitizePeerId(note.roomCode) || 'room',
+        title: clampString(note.title, 120) || 'Meeting Notes',
+        summary: clampString(note.summary, 3000),
+        actionItems,
+        transcript: clampString(note.transcript, 12000),
+        participantCount: Math.min(10000, Math.max(1, Math.round(note.participantCount))),
+        durationSeconds: Math.min(86400, Math.max(0, Math.round(note.durationSeconds))),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    await updateDoc(ref, {
+      title: clampString(note.title, 120) || 'Meeting Notes',
+      summary: clampString(note.summary, 3000),
+      actionItems,
+      transcript: clampString(note.transcript, 12000),
+      participantCount: Math.min(10000, Math.max(1, Math.round(note.participantCount))),
+      durationSeconds: Math.min(86400, Math.max(0, Math.round(note.durationSeconds))),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function loadRecentMeetingNotes(uid: string): Promise<MeetingNote[]> {
+  const path = `users/${uid}/meetingNotes`;
+  const q = query(
+    collection(db, 'users', uid, 'meetingNotes'),
+    where('ownerId', '==', uid),
+    limit(30)
+  );
+  try {
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const rawActions = Array.isArray(data.actionItems) ? data.actionItems : [];
+        const actionItems = rawActions.map((raw, idx) => {
+          const textStr = String(raw || '');
+          const done = textStr.startsWith('[x] ');
+          const stripped = textStr.replace(/^\[[ x]\]\s*/, '');
+          const colonIdx = stripped.indexOf(': ');
+          const assignee = colonIdx > 0 ? stripped.slice(0, colonIdx) : 'Participant';
+          const text = colonIdx > 0 ? stripped.slice(colonIdx + 2) : stripped;
+          return {
+            id: `act_${d.id}_${idx}`,
+            assignee,
+            text,
+            done,
+          };
+        });
+        const createdAtMs = toMillis(data.createdAt) || Date.now();
+        const updatedAtMs = toMillis(data.updatedAt) || createdAtMs;
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId || uid),
+          roomCode: String(data.roomCode || ''),
+          title: String(data.title || 'Meeting Notes'),
+          summary: String(data.summary || ''),
+          keyPoints: [],
+          actionItems,
+          decisions: [],
+          questions: [],
+          transcript: String(data.transcript || ''),
+          participantNames: [],
+          participantCount: Number(data.participantCount || 1),
+          durationSeconds: Number(data.durationSeconds || 0),
+          createdAtMs,
+          updatedAtMs,
+        };
+      })
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }

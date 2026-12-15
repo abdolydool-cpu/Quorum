@@ -11,6 +11,9 @@ import {
   isFourDigitCode,
   isValidPhotoUrl,
   downsamplePoints,
+  sanitizeFileName,
+  sanitizePeerWhiteboardElement,
+  MAX_PEER_FILE_BYTES,
 } from './validation';
 import {
   getClassTimeState,
@@ -28,7 +31,24 @@ import {
   buildInviteLink,
   isPeerWirePacket,
 } from './transfer';
-import type { ScheduledClass } from '../types/workspace';
+import {
+  loadCachedProfile,
+  loadLocalMeetingNotes,
+  loadRememberedAccounts,
+  loadWorkspacePrefs,
+  mergeMeetingNotes,
+  saveCachedProfile,
+  saveLocalMeetingNote,
+  saveRememberedAccount,
+  saveWorkspacePrefs,
+  type StorageLike,
+} from './persistence';
+import {
+  buildMeetingNoteRecord,
+  extractAutoNotes,
+  formatMeetingNotesMarkdown,
+} from './meetingNotes';
+import type { CaptionSegment, ScheduledClass, UserProfile } from '../types/workspace';
 
 test('validation enforces Peer ID rules, email normalization, whiteboard titles, and point bounds', () => {
   assert.equal(sanitizePeerId('  Dr. Elena Chen!! '), 'Dr-Elena-Chen');
@@ -234,4 +254,218 @@ test('transfer helpers build short peer IDs, parse invite links, and validate ch
     true
   );
   assert.equal(isPeerWirePacket({ type: 'unknown' }), false);
+});
+
+test('production hardening sanitizes filenames, rejects oversized files, and validates peer whiteboard packets', () => {
+  assert.equal(sanitizeFileName('../../etc/passwd'), 'passwd');
+  assert.equal(sanitizeFileName('..\\.\\report\u0000.pdf'), 'report.pdf');
+  assert.equal(sanitizeFileName('   '), 'shared-file');
+
+  assert.equal(
+    isPeerWirePacket({
+      type: 'file',
+      id: 'f1',
+      senderPeerId: '4829',
+      senderName: 'Alex',
+      sentAtMs: 12345,
+      fileName: 'notes.pdf',
+      fileSize: MAX_PEER_FILE_BYTES + 1,
+    }),
+    false
+  );
+
+  assert.equal(sanitizePeerWhiteboardElement({ kind: 'script' }, 'u1', 'b1'), null);
+
+  const sanitizedEl = sanitizePeerWhiteboardElement(
+    {
+      id: 'el 1!!',
+      kind: 'rect',
+      color: 'javascript:alert(1)',
+      strokeWidth: 999,
+      points: [
+        { x: 10, y: 20 },
+        { x: Number.NaN, y: 50 },
+      ],
+      x1: 10,
+      y1: 20,
+      x2: 999999,
+      y2: -999999,
+      text: '  Hello Board  ',
+    },
+    'u1',
+    'b1'
+  );
+  assert.ok(sanitizedEl);
+  assert.equal(sanitizedEl.id, 'el-1');
+  assert.equal(sanitizedEl.ownerId, 'u1');
+  assert.equal(sanitizedEl.boardId, 'b1');
+  assert.equal(sanitizedEl.color, '#131619');
+  assert.equal(sanitizedEl.strokeWidth, 32);
+  assert.equal(sanitizedEl.points.length, 1);
+  assert.equal(sanitizedEl.x2, 20000);
+  assert.equal(sanitizedEl.y2, -20000);
+  assert.equal(sanitizedEl.text, 'Hello Board');
+});
+
+test('persistence preserves profiles, multi-user accounts, preferences, and notes across updates', () => {
+  const store = new Map<string, string>();
+  store.set('custom-other-app-key', 'keep-me-intact');
+  const mockStorage: StorageLike = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => {
+      store.set(key, value);
+    },
+  };
+
+  const alice: UserProfile = {
+    uid: 'uid-alice',
+    displayName: 'Alice Lin',
+    email: 'alice@example.com',
+    photoURL: '',
+    peerId: '4120',
+    role: 'Host',
+    department: 'Design',
+    bio: 'Product lead',
+    status: 'available',
+    notificationsEnabled: true,
+    createdAt: null,
+    updatedAt: null,
+  };
+  const bob: UserProfile = {
+    uid: 'uid-bob',
+    displayName: 'Bob Patel',
+    email: 'bob@example.com',
+    photoURL: '',
+    peerId: '8934',
+    role: 'Engineer',
+    department: 'Platform',
+    bio: 'Systems',
+    status: 'available',
+    notificationsEnabled: true,
+    createdAt: null,
+    updatedAt: null,
+  };
+
+  saveCachedProfile(alice.uid, alice, mockStorage);
+  saveCachedProfile(bob.uid, bob, mockStorage);
+  saveRememberedAccount(alice, mockStorage);
+  saveRememberedAccount(bob, mockStorage);
+
+  assert.equal(loadCachedProfile('uid-alice', mockStorage)?.peerId, '4120');
+  assert.equal(loadCachedProfile('uid-bob', mockStorage)?.peerId, '8934');
+  assert.equal(loadRememberedAccounts(mockStorage).length, 2);
+  assert.equal(mockStorage.getItem('custom-other-app-key'), 'keep-me-intact');
+
+  const prefs = saveWorkspacePrefs(
+    alice.uid,
+    { activeView: 'call', captionsEnabled: true, captionLanguage: 'es-ES' },
+    mockStorage
+  );
+  assert.equal(prefs.activeView, 'overview');
+  assert.equal(loadWorkspacePrefs(alice.uid, mockStorage).captionsEnabled, true);
+  assert.equal(loadWorkspacePrefs(alice.uid, mockStorage).captionLanguage, 'es-ES');
+
+  const localNote = buildMeetingNoteRecord([], {
+    noteId: 'note_1',
+    ownerId: alice.uid,
+    roomCode: '4120',
+    title: 'Design Sync',
+    participantNames: ['Alice Lin'],
+    durationSeconds: 120,
+  });
+  saveLocalMeetingNote(alice.uid, localNote, mockStorage);
+  assert.equal(loadLocalMeetingNotes(alice.uid, mockStorage).length, 1);
+
+  const remoteUpdated = { ...localNote, title: 'Design Sync v2', updatedAtMs: localNote.updatedAtMs + 5000 };
+  const merged = mergeMeetingNotes(loadLocalMeetingNotes(alice.uid, mockStorage), [remoteUpdated]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].title, 'Design Sync v2');
+});
+
+test('auto-notes extracts decisions, action items, open questions, and markdown', () => {
+  const segments: CaptionSegment[] = [
+    {
+      id: 'c1',
+      speakerPeerId: '4120',
+      speakerName: 'Alice Lin',
+      text: 'We agreed to deploy the GitHub Pages release on Friday morning.',
+      timestampMs: 1734200000000,
+      isFinal: true,
+    },
+    {
+      id: 'c2',
+      speakerPeerId: '8934',
+      speakerName: 'Bob Patel',
+      text: 'I will prepare the WebRTC mesh stress test tomorrow.',
+      timestampMs: 1734200010000,
+      isFinal: true,
+    },
+    {
+      id: 'c3',
+      speakerPeerId: '4120',
+      speakerName: 'Alice Lin',
+      text: 'Should we default captions to English US?',
+      timestampMs: 1734200020000,
+      isFinal: true,
+    },
+  ];
+
+  const extracted = extractAutoNotes(segments, {
+    participantNames: ['Alice Lin', 'Bob Patel'],
+    durationSeconds: 185,
+  });
+
+  assert.equal(extracted.decisions.length, 1);
+  assert.equal(extracted.actionItems.length, 1);
+  assert.equal(extracted.questions.length, 1);
+  assert.equal(extracted.keyPoints.length, 3);
+  assert.match(extracted.transcript, /Alice Lin: We agreed to deploy/);
+
+  const note = buildMeetingNoteRecord(segments, {
+    noteId: 'note_sync',
+    ownerId: 'uid-alice',
+    roomCode: '4120',
+    title: 'Release Sync',
+    participantNames: ['Alice Lin', 'Bob Patel'],
+    durationSeconds: 185,
+  });
+  const md = formatMeetingNotesMarkdown(note);
+  assert.match(md, /# Release Sync/);
+  assert.match(md, /## Action Items/);
+  assert.match(md, /## Decisions/);
+  assert.match(md, /## Open Questions/);
+
+  assert.equal(
+    isPeerWirePacket({
+      type: 'caption',
+      id: 'cap_1',
+      senderPeerId: '4120',
+      senderName: 'Alice',
+      sentAtMs: 12345,
+      text: 'Hello room',
+      captionFinal: true,
+    }),
+    true
+  );
+  assert.equal(
+    isPeerWirePacket({
+      type: 'room-roster',
+      id: 'ros_1',
+      senderPeerId: '4120',
+      senderName: 'Alice',
+      sentAtMs: 12345,
+      rosterPeers: [{ peerId: '8934', name: 'Bob' }],
+    }),
+    true
+  );
+  assert.equal(
+    isPeerWirePacket({
+      type: 'room-roster',
+      id: 'ros_bad',
+      senderPeerId: '4120',
+      senderName: 'Alice',
+      sentAtMs: 12345,
+    }),
+    false
+  );
 });

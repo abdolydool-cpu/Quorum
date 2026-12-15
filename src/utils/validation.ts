@@ -1,8 +1,15 @@
-import type { UserStatus, WhiteboardPoint } from '../types/workspace';
+import type {
+  UserStatus,
+  WhiteboardElement,
+  WhiteboardElementKind,
+  WhiteboardPoint,
+} from '../types/workspace';
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 export const FOUR_DIGIT_CODE_PATTERN = /^\d{4}$/;
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{3,8}$/;
+export const MAX_PEER_FILE_BYTES = 25 * 1024 * 1024;
 
 export const FIELD_LIMITS = {
   uidMax: 128,
@@ -42,6 +49,15 @@ export const VALID_STATUSES: ReadonlyArray<UserStatus> = [
   'away',
 ];
 
+const VALID_WB_KINDS: ReadonlySet<WhiteboardElementKind> = new Set([
+  'pen',
+  'highlighter',
+  'line',
+  'rect',
+  'circle',
+  'text',
+]);
+
 export function clampString(value: string, maxLength: number): string {
   return value.trim().slice(0, maxLength);
 }
@@ -79,6 +95,15 @@ export function isFourDigitCode(value: string): boolean {
   return FOUR_DIGIT_CODE_PATTERN.test(value.trim());
 }
 
+export function sanitizeFileName(raw: string): string {
+  const base = raw
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .split(/[\\/]/)
+    .pop() || '';
+  const cleaned = base.replace(/^\.+/, '').trim().slice(0, FIELD_LIMITS.fileNameMax);
+  return cleaned || 'shared-file';
+}
+
 export function isValidPhotoUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return true;
@@ -96,23 +121,69 @@ export function downsamplePoints(
   points: WhiteboardPoint[],
   maxCount: number = FIELD_LIMITS.whiteboardMaxPoints
 ): WhiteboardPoint[] {
-  if (points.length <= maxCount) {
-    return points.map((p) => ({
+  const finite = points.filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y));
+  if (finite.length <= maxCount) {
+    return finite.map((p) => ({
       x: Math.round(p.x * 100) / 100,
       y: Math.round(p.y * 100) / 100,
     }));
   }
   const result: WhiteboardPoint[] = [];
-  const step = (points.length - 1) / (maxCount - 1);
+  const step = (finite.length - 1) / (maxCount - 1);
   for (let i = 0; i < maxCount; i += 1) {
-    const idx = Math.min(points.length - 1, Math.round(i * step));
-    const pt = points[idx];
+    const idx = Math.min(finite.length - 1, Math.round(i * step));
+    const pt = finite[idx];
     result.push({
       x: Math.round(pt.x * 100) / 100,
       y: Math.round(pt.y * 100) / 100,
     });
   }
   return result;
+}
+
+export function sanitizePeerWhiteboardElement(
+  raw: unknown,
+  ownerId: string,
+  boardId: string
+): WhiteboardElement | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const el = raw as Partial<WhiteboardElement>;
+  if (typeof el.kind !== 'string' || !VALID_WB_KINDS.has(el.kind as WhiteboardElementKind)) {
+    return null;
+  }
+  const cleanId = typeof el.id === 'string' ? sanitizePeerId(el.id) : '';
+  const id = cleanId || `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const rawColor = typeof el.color === 'string' ? el.color.trim() : '';
+  const color = HEX_COLOR_PATTERN.test(rawColor) ? rawColor : '#131619';
+  const rawStroke = Number(el.strokeWidth);
+  const strokeWidth = Number.isFinite(rawStroke) ? Math.min(32, Math.max(1, rawStroke)) : 3;
+  const rawPoints = Array.isArray(el.points) ? el.points : [];
+  const points = downsamplePoints(rawPoints as WhiteboardPoint[], FIELD_LIMITS.whiteboardMaxPoints);
+  const clampCoord = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(20000, Math.max(-20000, n)) : 0;
+  };
+  const text =
+    typeof el.text === 'string' ? clampString(el.text, FIELD_LIMITS.whiteboardTextMax) : '';
+
+  return {
+    id,
+    ownerId,
+    boardId,
+    kind: el.kind as WhiteboardElementKind,
+    color,
+    strokeWidth,
+    points,
+    x1: clampCoord(el.x1),
+    y1: clampCoord(el.y1),
+    x2: clampCoord(el.x2),
+    y2: clampCoord(el.y2),
+    text,
+    createdAtMs:
+      typeof el.createdAtMs === 'number' && Number.isFinite(el.createdAtMs)
+        ? el.createdAtMs
+        : Date.now(),
+  };
 }
 
 export interface ProfileFormInput {

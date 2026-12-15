@@ -2,19 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Peer, { type DataConnection, type MediaConnection } from 'peerjs';
 import type {
   ActivePeerConnection,
+  CaptionSegment,
   ChatMessage,
   IncomingCallAlert,
   PeerContact,
+  RemoteParticipant,
   UserProfile,
 } from '../types/workspace';
 import {
+  formatBytes,
   generateFourDigitPeerId,
   isImageMimeType,
   isPeerWirePacket,
+  MAX_PEER_FILE_BYTES,
   type MeetingSignalKind,
   type PeerWirePacket,
 } from '../utils/transfer';
-import { sanitizePeerId } from '../utils/validation';
+import { clampString, FIELD_LIMITS, sanitizeFileName, sanitizePeerId } from '../utils/validation';
 
 export interface MeetingReaction {
   id: string;
@@ -23,11 +27,54 @@ export interface MeetingReaction {
   createdAtMs: number;
 }
 
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+}
+
+interface SpeechRecognitionInstanceLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition || win.webkitSpeechRecognition || null;
+}
+
 interface UsePeerEngineParams {
   profile: UserProfile | null;
   contacts: PeerContact[];
+  initialCaptionsEnabled?: boolean;
+  initialCaptionLanguage?: string;
   onPersistMessageMetadata?: (msg: ChatMessage) => void;
   onWhiteboardPacket?: (packet: PeerWirePacket, fromPeerId: string) => void;
+  onNotify?: (tone: 'info' | 'success' | 'error', message: string) => void;
 }
 
 export interface PeerEngineState {
@@ -40,6 +87,7 @@ export interface PeerEngineState {
   activeCallPeerId: string | null;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remoteParticipants: RemoteParticipant[];
   screenStream: MediaStream | null;
   audioMuted: boolean;
   videoMuted: boolean;
@@ -48,23 +96,34 @@ export interface PeerEngineState {
   handRaised: boolean;
   remoteHandRaised: boolean;
   reactions: MeetingReaction[];
+  captionsEnabled: boolean;
+  captionsSupported: boolean;
+  captionLanguage: string;
+  captionsError: string | null;
+  captions: CaptionSegment[];
+  interimCaption: CaptionSegment | null;
   audioDevices: MediaDeviceInfo[];
   videoDevices: MediaDeviceInfo[];
   selectedAudioDeviceId: string;
   selectedVideoDeviceId: string;
   isRecording: boolean;
   mediaNotice: string | null;
+  reconnectSignaling: () => void;
+  hydrateMessages: (messages: ChatMessage[]) => void;
   connectToPeer: (peerId: string, meta?: { name?: string; role?: string }) => void;
   disconnectPeer: (peerId: string) => void;
   pingPeer: (peerId: string) => void;
   sendTextMessage: (peerId: string, text: string) => void;
+  sendMeetingChatMessage: (roomId: string, text: string) => void;
   sendFileMessage: (peerId: string, file: File) => Promise<void>;
+  sendMeetingFileMessage: (roomId: string, file: File) => Promise<void>;
   broadcastWhiteboardPacket: (
     payload: Omit<PeerWirePacket, 'id' | 'senderPeerId' | 'senderName' | 'sentAtMs'>,
     targetPeerId?: string
   ) => number;
   startInstantMeeting: (options?: { video?: boolean; audio?: boolean; shareScreen?: boolean }) => Promise<void>;
   startVideoCall: (peerId: string, options?: { video?: boolean; audio?: boolean }) => Promise<void>;
+  invitePeerToActiveCall: (peerId: string) => Promise<void>;
   answerIncomingCall: () => Promise<void>;
   declineIncomingCall: () => void;
   endCall: () => void;
@@ -76,6 +135,10 @@ export interface PeerEngineState {
   toggleHandRaise: () => void;
   sendReaction: (emoji: string) => void;
   toggleRecording: () => void;
+  toggleCaptions: () => void;
+  setCaptionLanguage: (lang: string) => void;
+  addManualNoteSegment: (text: string) => void;
+  clearCaptions: () => void;
 }
 
 function createFallbackPreviewStream(): MediaStream {
@@ -104,26 +167,33 @@ function createFallbackPreviewStream(): MediaStream {
 export function usePeerEngine({
   profile,
   contacts,
+  initialCaptionsEnabled = false,
+  initialCaptionLanguage = 'en-US',
   onPersistMessageMetadata,
   onWhiteboardPacket,
+  onNotify,
 }: UsePeerEngineParams): PeerEngineState {
   const [signalingState, setSignalingState] = useState<'idle' | 'connecting' | 'ready' | 'offline'>('idle');
   const [activePeerId, setActivePeerId] = useState<string>('');
   const [signalingError, setSignalingError] = useState<string | null>(null);
+  const [reconnectNonce, setReconnectNonce] = useState(0);
   const [connections, setConnections] = useState<ActivePeerConnection[]>([]);
   const [messagesByPeer, setMessagesByPeer] = useState<Record<string, ChatMessage[]>>({});
   const [incomingCall, setIncomingCall] = useState<IncomingCallAlert | null>(null);
   const [activeCallPeerId, setActiveCallPeerId] = useState<string | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
-  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remoteParticipants, setRemoteParticipants] = useState<RemoteParticipant[]>([]);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [audioMuted, setAudioMuted] = useState(false);
   const [videoMuted, setVideoMuted] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
-  const [remoteScreenSharing, setRemoteScreenSharing] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
-  const [remoteHandRaised, setRemoteHandRaised] = useState(false);
   const [reactions, setReactions] = useState<MeetingReaction[]>([]);
+  const [captionsEnabled, setCaptionsEnabled] = useState(initialCaptionsEnabled);
+  const [captionLanguage, setCaptionLanguage] = useState(initialCaptionLanguage);
+  const [captionsError, setCaptionsError] = useState<string | null>(null);
+  const [captions, setCaptions] = useState<CaptionSegment[]>([]);
+  const [interimCaption, setInterimCaption] = useState<CaptionSegment | null>(null);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState('');
@@ -131,9 +201,11 @@ export function usePeerEngine({
   const [isRecording, setIsRecording] = useState(false);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
 
+  const captionsSupported = Boolean(getSpeechRecognitionCtor());
+
   const peerRef = useRef<Peer | null>(null);
   const dataConnsRef = useRef<Map<string, DataConnection>>(new Map());
-  const mediaCallRef = useRef<MediaConnection | null>(null);
+  const mediaCallsRef = useRef<Map<string, MediaConnection>>(new Map());
   const pendingIncomingCallRef = useRef<MediaConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
@@ -141,15 +213,45 @@ export function usePeerEngine({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordingChunksRef = useRef<Blob[]>([]);
   const pingSentAtRef = useRef<Map<string, number>>(new Map());
+  const blobUrlsRef = useRef<Set<string>>(new Set());
+  const reconnectAttemptsRef = useRef(0);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const speechRecRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const lastInterimSentAtRef = useRef(0);
+
   const contactsRef = useRef<PeerContact[]>(contacts);
   const profileRef = useRef<UserProfile | null>(profile);
+  const activeCallPeerIdRef = useRef<string | null>(activeCallPeerId);
+  const remoteParticipantsRef = useRef<RemoteParticipant[]>(remoteParticipants);
+  const audioMutedRef = useRef(audioMuted);
+  const videoMutedRef = useRef(videoMuted);
+  const screenSharingRef = useRef(screenSharing);
+  const handRaisedRef = useRef(handRaised);
+  const captionsEnabledRef = useRef(captionsEnabled);
   const persistCallbackRef = useRef(onPersistMessageMetadata);
   const whiteboardCallbackRef = useRef(onWhiteboardPacket);
+  const notifyCallbackRef = useRef(onNotify);
 
   contactsRef.current = contacts;
   profileRef.current = profile;
+  activeCallPeerIdRef.current = activeCallPeerId;
+  remoteParticipantsRef.current = remoteParticipants;
+  audioMutedRef.current = audioMuted;
+  videoMutedRef.current = videoMuted;
+  screenSharingRef.current = screenSharing;
+  handRaisedRef.current = handRaised;
+  captionsEnabledRef.current = captionsEnabled;
   persistCallbackRef.current = onPersistMessageMetadata;
   whiteboardCallbackRef.current = onWhiteboardPacket;
+  notifyCallbackRef.current = onNotify;
+
+  useEffect(() => {
+    const urls = blobUrlsRef.current;
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      urls.clear();
+    };
+  }, []);
 
   const pushReaction = useCallback((senderName: string, emoji: string) => {
     const id = `react_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -158,6 +260,13 @@ export function usePeerEngine({
     window.setTimeout(() => {
       setReactions((prev) => prev.filter((r) => r.id !== id));
     }, 3200);
+  }, []);
+
+  const pushFinalCaption = useCallback((seg: CaptionSegment) => {
+    setCaptions((prev) => {
+      if (prev.some((c) => c.id === seg.id)) return prev;
+      return [...prev.slice(-299), seg];
+    });
   }, []);
 
   const refreshMediaDevices = useCallback(async () => {
@@ -190,6 +299,31 @@ export function usePeerEngine({
     });
   }, []);
 
+  const hydrateMessages = useCallback(
+    (messages: ChatMessage[]) => {
+      if (messages.length === 0) return;
+      setMessagesByPeer((prev) => {
+        const next: Record<string, ChatMessage[]> = { ...prev };
+        for (const msg of messages) {
+          if (!msg.peerId) continue;
+          const meta = resolvePeerMeta(msg.peerId);
+          const normalized: ChatMessage = {
+            ...msg,
+            senderName: msg.sender === 'self' ? 'You' : meta.name,
+          };
+          const thread = next[msg.peerId] ? [...next[msg.peerId]] : [];
+          if (!thread.some((existing) => existing.id === normalized.id)) {
+            thread.push(normalized);
+            thread.sort((a, b) => a.timestampMs - b.timestampMs);
+            next[msg.peerId] = thread;
+          }
+        }
+        return next;
+      });
+    },
+    [resolvePeerMeta]
+  );
+
   const upsertConnection = useCallback(
     (peerId: string, patch: Partial<ActivePeerConnection>) => {
       const meta = resolvePeerMeta(peerId);
@@ -220,6 +354,116 @@ export function usePeerEngine({
     [resolvePeerMeta]
   );
 
+  const upsertRemoteParticipant = useCallback(
+    (peerId: string, patch: Partial<RemoteParticipant>) => {
+      const meta = resolvePeerMeta(peerId);
+      setRemoteParticipants((prev) => {
+        const idx = prev.findIndex((p) => p.peerId === peerId);
+        if (idx === -1) {
+          return [
+            ...prev,
+            {
+              peerId,
+              name: patch.name || meta.name,
+              role: patch.role || meta.role,
+              stream: patch.stream ?? null,
+              audioMuted: patch.audioMuted ?? false,
+              videoMuted: patch.videoMuted ?? false,
+              screenSharing: patch.screenSharing ?? false,
+              handRaised: patch.handRaised ?? false,
+              joinedAtMs: patch.joinedAtMs ?? Date.now(),
+            },
+          ];
+        }
+        const next = [...prev];
+        next[idx] = { ...next[idx], ...patch };
+        return next;
+      });
+    },
+    [resolvePeerMeta]
+  );
+
+  const removeRemoteParticipant = useCallback((peerId: string) => {
+    mediaCallsRef.current.get(peerId)?.close();
+    mediaCallsRef.current.delete(peerId);
+    setRemoteParticipants((prev) => prev.filter((p) => p.peerId !== peerId));
+  }, []);
+
+  const broadcastToCallPeers = useCallback((packet: PeerWirePacket) => {
+    const sentTargets = new Set<string>();
+    remoteParticipantsRef.current.forEach((p) => {
+      const conn = dataConnsRef.current.get(p.peerId);
+      if (conn && conn.open) {
+        conn.send(packet);
+        sentTargets.add(p.peerId);
+      }
+    });
+    if (activeCallPeerIdRef.current && !sentTargets.has(activeCallPeerIdRef.current)) {
+      const conn = dataConnsRef.current.get(activeCallPeerIdRef.current);
+      if (conn && conn.open) {
+        conn.send(packet);
+        sentTargets.add(activeCallPeerIdRef.current);
+      }
+    }
+    if (sentTargets.size === 0) {
+      dataConnsRef.current.forEach((conn) => {
+        if (conn.open) conn.send(packet);
+      });
+    }
+  }, []);
+
+  const wireMediaCallEvents = useCallback(
+    (call: MediaConnection) => {
+      const remotePeerId = call.peer;
+      mediaCallsRef.current.set(remotePeerId, call);
+      upsertRemoteParticipant(remotePeerId, {});
+      upsertConnection(remotePeerId, { state: 'connecting', mediaActive: true });
+
+      call.on('stream', (remote) => {
+        upsertRemoteParticipant(remotePeerId, { stream: remote });
+        upsertConnection(remotePeerId, { state: 'connected', mediaActive: true });
+      });
+
+      call.on('close', () => {
+        removeRemoteParticipant(remotePeerId);
+        upsertConnection(remotePeerId, { mediaActive: false, screenSharing: false });
+      });
+
+      call.on('error', () => {
+        setMediaNotice(`Media connection with ${remotePeerId} ended.`);
+        removeRemoteParticipant(remotePeerId);
+      });
+    },
+    [removeRemoteParticipant, upsertConnection, upsertRemoteParticipant]
+  );
+
+  const wireDataConnectionRef = useRef<
+    (conn: DataConnection, meta?: { name?: string; role?: string }) => void
+  >(() => {});
+
+  const dialPeerForMesh = useCallback(
+    (peerId: string, meta?: { name?: string; role?: string }) => {
+      const selfId = activePeerId || profileRef.current?.peerId;
+      if (!peerId || peerId === selfId) return;
+      const peer = peerRef.current;
+      if (!peer || peer.destroyed) return;
+
+      if (!dataConnsRef.current.get(peerId)?.open) {
+        const dc = peer.connect(peerId, { reliable: true });
+        wireDataConnectionRef.current(dc, meta);
+      }
+      if (localStreamRef.current && !mediaCallsRef.current.has(peerId)) {
+        try {
+          const call = peer.call(peerId, localStreamRef.current);
+          wireMediaCallEvents(call);
+        } catch {
+          // Ignore transient mesh dial errors
+        }
+      }
+    },
+    [activePeerId, wireMediaCallEvents]
+  );
+
   const wireDataConnection = useCallback(
     (conn: DataConnection, meta?: { name?: string; role?: string }) => {
       const remotePeerId = conn.peer;
@@ -234,26 +478,38 @@ export function usePeerEngine({
       const sendHandshakeAndPing = () => {
         const me = profileRef.current;
         if (me) {
-          const hello: PeerWirePacket = {
+          conn.send({
             type: 'profile',
             id: `prof_${Date.now()}`,
             senderPeerId: me.peerId,
             senderName: me.displayName,
             role: me.role,
             sentAtMs: Date.now(),
-          };
-          conn.send(hello);
+          } satisfies PeerWirePacket);
         }
+
+        if (activeCallPeerIdRef.current && remoteParticipantsRef.current.length > 0) {
+          conn.send({
+            type: 'room-roster',
+            id: `roster_${Date.now()}`,
+            senderPeerId: me?.peerId || remotePeerId,
+            senderName: me?.displayName || 'Host',
+            sentAtMs: Date.now(),
+            rosterPeers: remoteParticipantsRef.current
+              .filter((p) => p.peerId !== remotePeerId)
+              .map((p) => ({ peerId: p.peerId, name: p.name, role: p.role })),
+          } satisfies PeerWirePacket);
+        }
+
         const pingSentAt = performance.now();
         pingSentAtRef.current.set(remotePeerId, pingSentAt);
-        const pingPacket: PeerWirePacket = {
+        conn.send({
           type: 'ping',
           id: `ping_${Date.now()}`,
           senderPeerId: me?.peerId || remotePeerId,
           senderName: me?.displayName || 'Peer',
           sentAtMs: Date.now(),
-        };
-        conn.send(pingPacket);
+        } satisfies PeerWirePacket);
       };
 
       conn.on('open', () => {
@@ -274,10 +530,24 @@ export function usePeerEngine({
         const me = profileRef.current;
 
         if (raw.type === 'profile') {
-          upsertConnection(remotePeerId, {
-            name: raw.senderName || remotePeerId,
-            role: raw.role || 'Connected Peer',
-          });
+          const cleanName = raw.senderName || remotePeerId;
+          const cleanRole = raw.role || 'Connected Peer';
+          upsertConnection(remotePeerId, { name: cleanName, role: cleanRole });
+          if (mediaCallsRef.current.has(remotePeerId) || remoteParticipantsRef.current.some((p) => p.peerId === remotePeerId)) {
+            upsertRemoteParticipant(remotePeerId, { name: cleanName, role: cleanRole });
+          }
+          return;
+        }
+
+        if (raw.type === 'room-roster' && Array.isArray(raw.rosterPeers)) {
+          if (activeCallPeerIdRef.current) {
+            raw.rosterPeers.forEach((peerInfo) => {
+              const cleaned = sanitizePeerId(peerInfo.peerId || '');
+              if (cleaned) {
+                dialPeerForMesh(cleaned, { name: peerInfo.name, role: peerInfo.role });
+              }
+            });
+          }
           return;
         }
 
@@ -306,17 +576,45 @@ export function usePeerEngine({
           return;
         }
 
+        if (raw.type === 'caption' && typeof raw.text === 'string') {
+          const safeText = clampString(raw.text, 500);
+          if (!safeText) return;
+          const segment: CaptionSegment = {
+            id: raw.id,
+            speakerPeerId: remotePeerId,
+            speakerName: raw.senderName || resolvePeerMeta(remotePeerId).name,
+            text: safeText,
+            timestampMs: raw.sentAtMs || Date.now(),
+            isFinal: raw.captionFinal !== false,
+          };
+          if (segment.isFinal) {
+            setInterimCaption(null);
+            pushFinalCaption(segment);
+          } else {
+            setInterimCaption(segment);
+          }
+          return;
+        }
+
         if (raw.type === 'meeting-signal' && raw.signal) {
           if (raw.signal === 'hand-raise') {
-            setRemoteHandRaised(true);
+            upsertRemoteParticipant(remotePeerId, { handRaised: true });
           } else if (raw.signal === 'hand-lower') {
-            setRemoteHandRaised(false);
+            upsertRemoteParticipant(remotePeerId, { handRaised: false });
           } else if (raw.signal === 'screen-start') {
-            setRemoteScreenSharing(true);
+            upsertRemoteParticipant(remotePeerId, { screenSharing: true });
             upsertConnection(remotePeerId, { screenSharing: true });
           } else if (raw.signal === 'screen-stop') {
-            setRemoteScreenSharing(false);
+            upsertRemoteParticipant(remotePeerId, { screenSharing: false });
             upsertConnection(remotePeerId, { screenSharing: false });
+          } else if (raw.signal === 'audio-mute') {
+            upsertRemoteParticipant(remotePeerId, { audioMuted: true });
+          } else if (raw.signal === 'audio-unmute') {
+            upsertRemoteParticipant(remotePeerId, { audioMuted: false });
+          } else if (raw.signal === 'video-off') {
+            upsertRemoteParticipant(remotePeerId, { videoMuted: true });
+          } else if (raw.signal === 'video-on') {
+            upsertRemoteParticipant(remotePeerId, { videoMuted: false });
           } else if (raw.signal === 'reaction' && raw.reactionEmoji) {
             pushReaction(raw.senderName || remotePeerId, raw.reactionEmoji);
           }
@@ -324,6 +622,8 @@ export function usePeerEngine({
         }
 
         if (raw.type === 'text' && typeof raw.text === 'string') {
+          const safeText = clampString(raw.text, FIELD_LIMITS.messageTextMax);
+          if (!safeText) return;
           const msg: ChatMessage = {
             id: raw.id,
             ownerId: me?.uid || 'local',
@@ -331,18 +631,21 @@ export function usePeerEngine({
             sender: 'peer',
             senderName: raw.senderName || remotePeerId,
             kind: 'text',
-            text: raw.text,
+            text: safeText,
             fileName: '',
             fileSize: 0,
             mimeType: '',
             timestampMs: raw.sentAtMs || Date.now(),
           };
           appendMessage(remotePeerId, msg);
+          if (activeCallPeerIdRef.current && activeCallPeerIdRef.current !== remotePeerId) {
+            appendMessage(activeCallPeerIdRef.current, msg);
+          }
           persistCallbackRef.current?.(msg);
           setConnections((prev) =>
             prev.map((c) =>
               c.peerId === remotePeerId
-                ? { ...c, bytesTransferred: c.bytesTransferred + raw.text!.length }
+                ? { ...c, bytesTransferred: c.bytesTransferred + safeText.length }
                 : c
             )
           );
@@ -350,15 +653,26 @@ export function usePeerEngine({
         }
 
         if (raw.type === 'file' && raw.fileName && raw.fileData) {
-          const mimeType = raw.mimeType || 'application/octet-stream';
           const buffer =
             raw.fileData instanceof ArrayBuffer
               ? raw.fileData
               : new Uint8Array(raw.fileData).buffer;
+          const size = raw.fileSize || buffer.byteLength;
+          if (size <= 0 || size > MAX_PEER_FILE_BYTES || buffer.byteLength > MAX_PEER_FILE_BYTES) {
+            notifyCallbackRef.current?.(
+              'error',
+              `Rejected incoming file exceeding ${formatBytes(MAX_PEER_FILE_BYTES)} transfer cap.`
+            );
+            return;
+          }
+          const safeFileName = sanitizeFileName(raw.fileName);
+          const mimeType =
+            clampString(raw.mimeType || 'application/octet-stream', FIELD_LIMITS.mimeTypeMax) ||
+            'application/octet-stream';
           const blob = new Blob([buffer], { type: mimeType });
           const objectUrl = URL.createObjectURL(blob);
+          blobUrlsRef.current.add(objectUrl);
           const isImg = isImageMimeType(mimeType);
-          const size = raw.fileSize || buffer.byteLength;
 
           const msg: ChatMessage = {
             id: raw.id,
@@ -367,8 +681,8 @@ export function usePeerEngine({
             sender: 'peer',
             senderName: raw.senderName || remotePeerId,
             kind: isImg ? 'image' : 'file',
-            text: isImg ? `Shared image ${raw.fileName}` : `Shared file ${raw.fileName}`,
-            fileName: raw.fileName,
+            text: isImg ? `Shared image ${safeFileName}` : `Shared file ${safeFileName}`,
+            fileName: safeFileName,
             fileSize: size,
             mimeType,
             previewUrl: isImg ? objectUrl : undefined,
@@ -377,6 +691,9 @@ export function usePeerEngine({
             transferProgress: 100,
           };
           appendMessage(remotePeerId, msg);
+          if (activeCallPeerIdRef.current && activeCallPeerIdRef.current !== remotePeerId) {
+            appendMessage(activeCallPeerIdRef.current, msg);
+          }
           persistCallbackRef.current?.(msg);
           setConnections((prev) =>
             prev.map((c) =>
@@ -403,7 +720,62 @@ export function usePeerEngine({
         });
       });
     },
-    [appendMessage, pushReaction, upsertConnection]
+    [
+      appendMessage,
+      dialPeerForMesh,
+      pushFinalCaption,
+      pushReaction,
+      resolvePeerMeta,
+      upsertConnection,
+      upsertRemoteParticipant,
+    ]
+  );
+
+  wireDataConnectionRef.current = wireDataConnection;
+
+  const acquireLocalMedia = useCallback(
+    async (
+      video: boolean,
+      audio: boolean,
+      deviceOverrides?: { audioDeviceId?: string; videoDeviceId?: string }
+    ) => {
+      setMediaNotice(null);
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setMediaNotice('Browser media capture is unavailable here; using fallback preview.');
+        return createFallbackPreviewStream();
+      }
+      try {
+        const videoConstraint: boolean | MediaTrackConstraints = video
+          ? deviceOverrides?.videoDeviceId
+            ? { deviceId: { exact: deviceOverrides.videoDeviceId } }
+            : true
+          : false;
+        const audioConstraint: boolean | MediaTrackConstraints = audio
+          ? deviceOverrides?.audioDeviceId
+            ? { deviceId: { exact: deviceOverrides.audioDeviceId } }
+            : true
+          : false;
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraint,
+          audio: audioConstraint,
+        });
+        const vTrack = stream.getVideoTracks()[0];
+        const aTrack = stream.getAudioTracks()[0];
+        if (vTrack?.getSettings().deviceId) {
+          setSelectedVideoDeviceId(vTrack.getSettings().deviceId!);
+        }
+        if (aTrack?.getSettings().deviceId) {
+          setSelectedAudioDeviceId(aTrack.getSettings().deviceId!);
+        }
+        void refreshMediaDevices();
+        return stream;
+      } catch {
+        setMediaNotice('Camera or microphone permission unavailable; using fallback preview.');
+        return createFallbackPreviewStream();
+      }
+    },
+    [refreshMediaDevices]
   );
 
   // Initialize PeerJS client when profile.peerId is available
@@ -417,6 +789,8 @@ export function usePeerEngine({
     const desiredId = sanitizePeerId(profile.peerId);
     if (!desiredId) return;
 
+    let disposed = false;
+    reconnectAttemptsRef.current = 0;
     setSignalingState('connecting');
     setSignalingError(null);
 
@@ -431,7 +805,32 @@ export function usePeerEngine({
 
     peerRef.current = peer;
 
+    const handleIncomingMediaCall = async (call: MediaConnection) => {
+      // If user is already inside an active meeting, admit unlimited additional peers automatically into the mesh
+      if (activeCallPeerIdRef.current && localStreamRef.current) {
+        const stream = localStreamRef.current;
+        call.answer(stream);
+        wireMediaCallEvents(call);
+        if (!dataConnsRef.current.get(call.peer)?.open && peer && !peer.destroyed) {
+          const dc = peer.connect(call.peer, { reliable: true });
+          wireDataConnection(dc);
+        }
+        notifyCallbackRef.current?.('info', `${resolvePeerMeta(call.peer).name} joined the meeting.`);
+        return;
+      }
+
+      pendingIncomingCallRef.current = call;
+      const meta = resolvePeerMeta(call.peer);
+      setIncomingCall({
+        callerPeerId: call.peer,
+        callerName: meta.name,
+        hasVideo: true,
+        receivedAtMs: Date.now(),
+      });
+    };
+
     peer.on('open', (id) => {
+      reconnectAttemptsRef.current = 0;
       setActivePeerId(id);
       setSignalingState('ready');
       setSignalingError(null);
@@ -442,14 +841,7 @@ export function usePeerEngine({
     });
 
     peer.on('call', (call) => {
-      pendingIncomingCallRef.current = call;
-      const meta = resolvePeerMeta(call.peer);
-      setIncomingCall({
-        callerPeerId: call.peer,
-        callerName: meta.name,
-        hasVideo: true,
-        receivedAtMs: Date.now(),
-      });
+      void handleIncomingMediaCall(call);
     });
 
     peer.on('error', (err: { type?: string; message?: string }) => {
@@ -460,19 +852,13 @@ export function usePeerEngine({
         const retryPeer = new Peer(fallbackId, { debug: 0 });
         peerRef.current = retryPeer;
         retryPeer.on('open', (id) => {
+          reconnectAttemptsRef.current = 0;
           setActivePeerId(id);
           setSignalingState('ready');
         });
         retryPeer.on('connection', (conn) => wireDataConnection(conn));
         retryPeer.on('call', (call) => {
-          pendingIncomingCallRef.current = call;
-          const meta = resolvePeerMeta(call.peer);
-          setIncomingCall({
-            callerPeerId: call.peer,
-            callerName: meta.name,
-            hasVideo: true,
-            receivedAtMs: Date.now(),
-          });
+          void handleIncomingMediaCall(call);
         });
         retryPeer.on('error', () => {
           setSignalingState('offline');
@@ -481,7 +867,9 @@ export function usePeerEngine({
       }
 
       if (err.type === 'peer-unavailable') {
-        setSignalingError(err.message || 'Remote peer is currently offline.');
+        const msg = err.message || 'Remote peer is currently offline.';
+        setSignalingError(msg);
+        notifyCallbackRef.current?.('error', msg);
         return;
       }
 
@@ -492,17 +880,192 @@ export function usePeerEngine({
     });
 
     peer.on('disconnected', () => {
+      if (disposed) return;
       setSignalingState('offline');
+      if (reconnectAttemptsRef.current < 3 && peer && !peer.destroyed) {
+        const attempt = reconnectAttemptsRef.current;
+        reconnectAttemptsRef.current += 1;
+        const delayMs = Math.min(8000, 1500 * 2 ** attempt);
+        reconnectTimerRef.current = window.setTimeout(() => {
+          if (!disposed && peer && !peer.destroyed && peer.disconnected) {
+            try {
+              setSignalingState('connecting');
+              peer.reconnect();
+            } catch {
+              setSignalingState('offline');
+            }
+          }
+        }, delayMs);
+      }
     });
 
+    const activeMediaCalls = mediaCallsRef.current;
+
     return () => {
+      disposed = true;
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       dataConnsRef.current.forEach((c) => c.close());
       dataConnsRef.current.clear();
-      mediaCallRef.current?.close();
+      activeMediaCalls.forEach((c) => c.close());
+      activeMediaCalls.clear();
       peer?.destroy();
       peerRef.current = null;
     };
-  }, [profile?.peerId, resolvePeerMeta, wireDataConnection]);
+  }, [profile?.peerId, reconnectNonce, resolvePeerMeta, wireDataConnection, wireMediaCallEvents]);
+
+  // Live Captions via Web Speech API
+  useEffect(() => {
+    if (!captionsEnabled || !activeCallPeerId || audioMuted) {
+      if (speechRecRef.current) {
+        try {
+          speechRecRef.current.onend = null;
+          speechRecRef.current.stop();
+        } catch {
+          // Ignore stop error
+        }
+        speechRecRef.current = null;
+      }
+      setInterimCaption(null);
+      return;
+    }
+
+    const Recognition = getSpeechRecognitionCtor();
+    if (!Recognition) {
+      setCaptionsError(
+        'Speech recognition is unavailable in this browser. You can still see peer captions and add manual notes.'
+      );
+      return;
+    }
+
+    let cancelled = false;
+    setCaptionsError(null);
+
+    const startRecognition = () => {
+      if (cancelled || !captionsEnabledRef.current || !activeCallPeerIdRef.current || audioMutedRef.current) {
+        return;
+      }
+      try {
+        const rec = new Recognition();
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.lang = captionLanguage || 'en-US';
+
+        rec.onresult = (event) => {
+          const me = profileRef.current;
+          const selfId = activePeerId || me?.peerId || 'self';
+          const selfDisplay = me?.displayName || 'You';
+          let interimBuf = '';
+
+          for (let i = event.resultIndex; i < event.results.length; i += 1) {
+            const result = event.results[i];
+            const transcript = result[0]?.transcript?.trim() || '';
+            if (!transcript) continue;
+
+            if (result.isFinal) {
+              const seg: CaptionSegment = {
+                id: `cap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                speakerPeerId: selfId,
+                speakerName: selfDisplay,
+                text: clampString(transcript, 500),
+                timestampMs: Date.now(),
+                isFinal: true,
+              };
+              setInterimCaption(null);
+              pushFinalCaption(seg);
+              broadcastToCallPeers({
+                type: 'caption',
+                id: seg.id,
+                senderPeerId: selfId,
+                senderName: selfDisplay,
+                sentAtMs: seg.timestampMs,
+                text: seg.text,
+                captionFinal: true,
+              });
+            } else {
+              interimBuf = `${interimBuf} ${transcript}`.trim();
+            }
+          }
+
+          if (interimBuf) {
+            const now = Date.now();
+            const seg: CaptionSegment = {
+              id: `cap_interim_${selfId}`,
+              speakerPeerId: selfId,
+              speakerName: selfDisplay,
+              text: clampString(interimBuf, 500),
+              timestampMs: now,
+              isFinal: false,
+            };
+            setInterimCaption(seg);
+            if (now - lastInterimSentAtRef.current > 450) {
+              lastInterimSentAtRef.current = now;
+              broadcastToCallPeers({
+                type: 'caption',
+                id: seg.id,
+                senderPeerId: selfId,
+                senderName: selfDisplay,
+                sentAtMs: now,
+                text: seg.text,
+                captionFinal: false,
+              });
+            }
+          }
+        };
+
+        rec.onerror = (ev) => {
+          if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+            setCaptionsError('Microphone access is needed for live speech captions.');
+            setCaptionsEnabled(false);
+          }
+        };
+
+        rec.onend = () => {
+          if (!cancelled && captionsEnabledRef.current && activeCallPeerIdRef.current && !audioMutedRef.current) {
+            window.setTimeout(startRecognition, 250);
+          }
+        };
+
+        rec.start();
+        speechRecRef.current = rec;
+      } catch {
+        setCaptionsError('Unable to start live speech recognition.');
+      }
+    };
+
+    startRecognition();
+
+    return () => {
+      cancelled = true;
+      if (speechRecRef.current) {
+        try {
+          speechRecRef.current.onend = null;
+          speechRecRef.current.stop();
+        } catch {
+          // Ignore stop errors
+        }
+        speechRecRef.current = null;
+      }
+    };
+  }, [activeCallPeerId, activePeerId, audioMuted, broadcastToCallPeers, captionLanguage, captionsEnabled, pushFinalCaption]);
+
+  const reconnectSignaling = useCallback(() => {
+    const peer = peerRef.current;
+    reconnectAttemptsRef.current = 0;
+    if (peer && !peer.destroyed && peer.disconnected) {
+      setSignalingState('connecting');
+      setSignalingError(null);
+      try {
+        peer.reconnect();
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+    setReconnectNonce((n) => n + 1);
+  }, []);
 
   const connectToPeer = useCallback(
     (rawPeerId: string, meta?: { name?: string; role?: string }) => {
@@ -566,7 +1129,7 @@ export function usePeerEngine({
 
   const sendTextMessage = useCallback(
     (peerId: string, text: string) => {
-      const trimmed = text.trim();
+      const trimmed = clampString(text, FIELD_LIMITS.messageTextMax);
       if (!trimmed) return;
       const me = profileRef.current;
       const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -597,6 +1160,11 @@ export function usePeerEngine({
           sentAtMs: msg.timestampMs,
           text: trimmed,
         } satisfies PeerWirePacket);
+      } else {
+        notifyCallbackRef.current?.(
+          'info',
+          `Saved message locally. Connect to peer ${peerId} to deliver live.`
+        );
       }
 
       setConnections((prev) =>
@@ -610,14 +1178,60 @@ export function usePeerEngine({
     [activePeerId, appendMessage]
   );
 
+  const sendMeetingChatMessage = useCallback(
+    (roomId: string, text: string) => {
+      const trimmed = clampString(text, FIELD_LIMITS.messageTextMax);
+      if (!trimmed) return;
+      const me = profileRef.current;
+      const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const msg: ChatMessage = {
+        id: msgId,
+        ownerId: me?.uid || 'local',
+        peerId: roomId,
+        sender: 'self',
+        senderName: me?.displayName || 'You',
+        kind: 'text',
+        text: trimmed,
+        fileName: '',
+        fileSize: 0,
+        mimeType: '',
+        timestampMs: Date.now(),
+      };
+
+      appendMessage(roomId, msg);
+      persistCallbackRef.current?.(msg);
+      broadcastToCallPeers({
+        type: 'text',
+        id: msgId,
+        senderPeerId: activePeerId || me?.peerId || 'self',
+        senderName: me?.displayName || 'Peer',
+        sentAtMs: msg.timestampMs,
+        text: trimmed,
+      });
+    },
+    [activePeerId, appendMessage, broadcastToCallPeers]
+  );
+
   const sendFileMessage = useCallback(
     async (peerId: string, file: File) => {
+      if (file.size > MAX_PEER_FILE_BYTES) {
+        notifyCallbackRef.current?.(
+          'error',
+          `"${file.name}" is too large (${formatBytes(file.size)}). Max peer transfer size is ${formatBytes(MAX_PEER_FILE_BYTES)}.`
+        );
+        return;
+      }
+
       const me = profileRef.current;
       const buffer = await file.arrayBuffer();
-      const mimeType = file.type || 'application/octet-stream';
+      const safeFileName = sanitizeFileName(file.name);
+      const mimeType =
+        clampString(file.type || 'application/octet-stream', FIELD_LIMITS.mimeTypeMax) ||
+        'application/octet-stream';
       const isImg = isImageMimeType(mimeType);
       const blob = new Blob([buffer], { type: mimeType });
       const objectUrl = URL.createObjectURL(blob);
+      blobUrlsRef.current.add(objectUrl);
       const msgId = `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
       const msg: ChatMessage = {
@@ -627,8 +1241,8 @@ export function usePeerEngine({
         sender: 'self',
         senderName: me?.displayName || 'You',
         kind: isImg ? 'image' : 'file',
-        text: isImg ? `Shared image ${file.name}` : `Shared file ${file.name}`,
-        fileName: file.name,
+        text: isImg ? `Shared image ${safeFileName}` : `Shared file ${safeFileName}`,
+        fileName: safeFileName,
         fileSize: file.size,
         mimeType,
         previewUrl: isImg ? objectUrl : undefined,
@@ -648,11 +1262,16 @@ export function usePeerEngine({
           senderPeerId: activePeerId || me?.peerId || 'self',
           senderName: me?.displayName || 'Peer',
           sentAtMs: msg.timestampMs,
-          fileName: file.name,
+          fileName: safeFileName,
           fileSize: file.size,
           mimeType,
           fileData: buffer,
         } satisfies PeerWirePacket);
+      } else {
+        notifyCallbackRef.current?.(
+          'info',
+          `Added ${safeFileName} locally. Connect to peer ${peerId} to transfer.`
+        );
       }
 
       setConnections((prev) =>
@@ -664,6 +1283,62 @@ export function usePeerEngine({
       );
     },
     [activePeerId, appendMessage]
+  );
+
+  const sendMeetingFileMessage = useCallback(
+    async (roomId: string, file: File) => {
+      if (file.size > MAX_PEER_FILE_BYTES) {
+        notifyCallbackRef.current?.(
+          'error',
+          `"${file.name}" is too large (${formatBytes(file.size)}). Max peer transfer size is ${formatBytes(MAX_PEER_FILE_BYTES)}.`
+        );
+        return;
+      }
+
+      const me = profileRef.current;
+      const buffer = await file.arrayBuffer();
+      const safeFileName = sanitizeFileName(file.name);
+      const mimeType =
+        clampString(file.type || 'application/octet-stream', FIELD_LIMITS.mimeTypeMax) ||
+        'application/octet-stream';
+      const isImg = isImageMimeType(mimeType);
+      const blob = new Blob([buffer], { type: mimeType });
+      const objectUrl = URL.createObjectURL(blob);
+      blobUrlsRef.current.add(objectUrl);
+      const msgId = `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const msg: ChatMessage = {
+        id: msgId,
+        ownerId: me?.uid || 'local',
+        peerId: roomId,
+        sender: 'self',
+        senderName: me?.displayName || 'You',
+        kind: isImg ? 'image' : 'file',
+        text: isImg ? `Shared image ${safeFileName}` : `Shared file ${safeFileName}`,
+        fileName: safeFileName,
+        fileSize: file.size,
+        mimeType,
+        previewUrl: isImg ? objectUrl : undefined,
+        downloadUrl: objectUrl,
+        timestampMs: Date.now(),
+        transferProgress: 100,
+      };
+
+      appendMessage(roomId, msg);
+      persistCallbackRef.current?.(msg);
+      broadcastToCallPeers({
+        type: 'file',
+        id: msgId,
+        senderPeerId: activePeerId || me?.peerId || 'self',
+        senderName: me?.displayName || 'Peer',
+        sentAtMs: msg.timestampMs,
+        fileName: safeFileName,
+        fileSize: file.size,
+        mimeType,
+        fileData: buffer,
+      });
+    },
+    [activePeerId, appendMessage, broadcastToCallPeers]
   );
 
   const broadcastWhiteboardPacket = useCallback(
@@ -704,7 +1379,7 @@ export function usePeerEngine({
   const sendMeetingSignal = useCallback(
     (signal: MeetingSignalKind, reactionEmoji?: string) => {
       const me = profileRef.current;
-      const packet: PeerWirePacket = {
+      broadcastToCallPeers({
         type: 'meeting-signal',
         id: `sig_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         senderPeerId: activePeerId || me?.peerId || 'self',
@@ -712,64 +1387,9 @@ export function usePeerEngine({
         sentAtMs: Date.now(),
         signal,
         reactionEmoji,
-      };
-      if (activeCallPeerId) {
-        const target = dataConnsRef.current.get(activeCallPeerId);
-        if (target && target.open) {
-          target.send(packet);
-          return;
-        }
-      }
-      dataConnsRef.current.forEach((conn) => {
-        if (conn.open) conn.send(packet);
       });
     },
-    [activeCallPeerId, activePeerId]
-  );
-
-  const acquireLocalMedia = useCallback(
-    async (
-      video: boolean,
-      audio: boolean,
-      deviceOverrides?: { audioDeviceId?: string; videoDeviceId?: string }
-    ) => {
-      setMediaNotice(null);
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setMediaNotice('Browser media capture is unavailable here; using fallback preview.');
-        return createFallbackPreviewStream();
-      }
-      try {
-        const videoConstraint: boolean | MediaTrackConstraints = video
-          ? deviceOverrides?.videoDeviceId
-            ? { deviceId: { exact: deviceOverrides.videoDeviceId } }
-            : true
-          : false;
-        const audioConstraint: boolean | MediaTrackConstraints = audio
-          ? deviceOverrides?.audioDeviceId
-            ? { deviceId: { exact: deviceOverrides.audioDeviceId } }
-            : true
-          : false;
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraint,
-          audio: audioConstraint,
-        });
-        const vTrack = stream.getVideoTracks()[0];
-        const aTrack = stream.getAudioTracks()[0];
-        if (vTrack?.getSettings().deviceId) {
-          setSelectedVideoDeviceId(vTrack.getSettings().deviceId!);
-        }
-        if (aTrack?.getSettings().deviceId) {
-          setSelectedAudioDeviceId(aTrack.getSettings().deviceId!);
-        }
-        void refreshMediaDevices();
-        return stream;
-      } catch {
-        setMediaNotice('Camera or microphone permission unavailable; using fallback preview.');
-        return createFallbackPreviewStream();
-      }
-    },
-    [refreshMediaDevices]
+    [activePeerId, broadcastToCallPeers]
   );
 
   const stopRecording = useCallback(() => {
@@ -789,30 +1409,32 @@ export function usePeerEngine({
     setScreenStream(null);
     setScreenSharing(false);
 
-    const pc = (mediaCallRef.current as unknown as { peerConnection?: RTCPeerConnection })
-      ?.peerConnection;
     const camTrack = localStreamRef.current?.getVideoTracks()[0] || null;
-    if (pc && camTrack) {
-      const sender = pc.getSenders().find((s) => s.track?.kind === 'video' || s.track === null);
-      if (sender) {
-        try {
-          await sender.replaceTrack(camTrack);
-        } catch {
-          // Ignore replaceTrack failure if connection closed
+    if (camTrack) {
+      for (const call of mediaCallsRef.current.values()) {
+        const pc = (call as unknown as { peerConnection?: RTCPeerConnection })?.peerConnection;
+        if (pc) {
+          const sender = pc.getSenders().find((s) => s.track?.kind === 'video' || s.track === null);
+          if (sender) {
+            try {
+              await sender.replaceTrack(camTrack);
+            } catch {
+              // Ignore closed pc
+            }
+          }
         }
       }
     }
 
-    if (activeCallPeerId) {
-      upsertConnection(activeCallPeerId, { screenSharing: false });
+    if (activeCallPeerIdRef.current) {
       sendMeetingSignal('screen-stop');
     }
-  }, [activeCallPeerId, sendMeetingSignal, upsertConnection]);
+  }, [sendMeetingSignal]);
 
   const endCall = useCallback(() => {
     stopRecording();
-    mediaCallRef.current?.close();
-    mediaCallRef.current = null;
+    mediaCallsRef.current.forEach((call) => call.close());
+    mediaCallsRef.current.clear();
     screenTrackRef.current?.stop();
     screenTrackRef.current = null;
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -820,20 +1442,19 @@ export function usePeerEngine({
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     setLocalStream(null);
-    setRemoteStream(null);
+    setRemoteParticipants([]);
     setScreenStream(null);
     setScreenSharing(false);
-    setRemoteScreenSharing(false);
     setHandRaised(false);
-    setRemoteHandRaised(false);
     setAudioMuted(false);
     setVideoMuted(false);
-
-    if (activeCallPeerId) {
-      upsertConnection(activeCallPeerId, { mediaActive: false, screenSharing: false });
-    }
+    setInterimCaption(null);
     setActiveCallPeerId(null);
-  }, [activeCallPeerId, stopRecording, upsertConnection]);
+
+    setConnections((prev) =>
+      prev.map((c) => ({ ...c, mediaActive: false, screenSharing: false }))
+    );
+  }, [stopRecording]);
 
   const toggleScreenShare = useCallback(async () => {
     if (screenSharing) {
@@ -860,17 +1481,21 @@ export function usePeerEngine({
       setScreenSharing(true);
       setMediaNotice(null);
 
-      if (activeCallPeerId) {
-        upsertConnection(activeCallPeerId, { screenSharing: true });
+      if (activeCallPeerIdRef.current) {
         sendMeetingSignal('screen-start');
       }
 
-      const pc = (mediaCallRef.current as unknown as { peerConnection?: RTCPeerConnection })
-        ?.peerConnection;
-      if (pc) {
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (sender) {
-          await sender.replaceTrack(screenTrack);
+      for (const call of mediaCallsRef.current.values()) {
+        const pc = (call as unknown as { peerConnection?: RTCPeerConnection })?.peerConnection;
+        if (pc) {
+          const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+          if (sender) {
+            try {
+              await sender.replaceTrack(screenTrack);
+            } catch {
+              // Ignore closed pc
+            }
+          }
         }
       }
 
@@ -880,7 +1505,7 @@ export function usePeerEngine({
     } catch {
       setMediaNotice('Screen sharing was cancelled or blocked.');
     }
-  }, [activeCallPeerId, screenSharing, sendMeetingSignal, stopScreenShareInternal, upsertConnection]);
+  }, [screenSharing, sendMeetingSignal, stopScreenShareInternal]);
 
   const startInstantMeeting = useCallback(
     async (options?: { video?: boolean; audio?: boolean; shareScreen?: boolean }) => {
@@ -896,7 +1521,6 @@ export function usePeerEngine({
       setAudioMuted(!wantAudio);
       setVideoMuted(!wantVideo);
       setHandRaised(false);
-      setRemoteHandRaised(false);
 
       if (options?.shareScreen) {
         await toggleScreenShare();
@@ -905,10 +1529,45 @@ export function usePeerEngine({
     [acquireLocalMedia, activePeerId, toggleScreenShare]
   );
 
+  const invitePeerToActiveCall = useCallback(
+    async (rawPeerId: string) => {
+      const peerId = sanitizePeerId(rawPeerId);
+      const selfId = activePeerId || profileRef.current?.peerId;
+      if (!peerId || peerId === selfId) return;
+
+      const peer = peerRef.current;
+      const stream = localStreamRef.current;
+      if (!peer || peer.destroyed || !stream) return;
+
+      upsertConnection(peerId, { state: 'connecting', mediaActive: true });
+      upsertRemoteParticipant(peerId, {});
+
+      if (!dataConnsRef.current.get(peerId)?.open) {
+        const dc = peer.connect(peerId, { reliable: true });
+        wireDataConnection(dc);
+      }
+      if (!mediaCallsRef.current.has(peerId)) {
+        try {
+          const call = peer.call(peerId, stream);
+          wireMediaCallEvents(call);
+        } catch {
+          setMediaNotice(`Unable to place WebRTC media call to ${peerId}.`);
+        }
+      }
+    },
+    [activePeerId, upsertConnection, upsertRemoteParticipant, wireDataConnection, wireMediaCallEvents]
+  );
+
   const startVideoCall = useCallback(
     async (rawPeerId: string, options?: { video?: boolean; audio?: boolean }) => {
       const peerId = sanitizePeerId(rawPeerId);
       if (!peerId) return;
+
+      if (activeCallPeerIdRef.current && localStreamRef.current) {
+        await invitePeerToActiveCall(peerId);
+        return;
+      }
+
       const wantVideo = options?.video ?? true;
       const wantAudio = options?.audio ?? true;
       const stream = await acquireLocalMedia(wantVideo, wantAudio);
@@ -920,40 +1579,10 @@ export function usePeerEngine({
       setAudioMuted(!wantAudio);
       setVideoMuted(!wantVideo);
       setHandRaised(false);
-      setRemoteHandRaised(false);
-      setRemoteScreenSharing(false);
 
-      upsertConnection(peerId, {
-        state: 'connecting',
-        mediaActive: true,
-      });
-
-      const peer = peerRef.current;
-      if (peer && !peer.destroyed) {
-        try {
-          if (!dataConnsRef.current.get(peerId)?.open) {
-            const dataConn = peer.connect(peerId, { reliable: true });
-            wireDataConnection(dataConn);
-          }
-          const call = peer.call(peerId, stream);
-          mediaCallRef.current = call;
-          call.on('stream', (remote) => {
-            setRemoteStream(remote);
-            upsertConnection(peerId, { state: 'connected', mediaActive: true });
-          });
-          call.on('close', () => {
-            setRemoteStream(null);
-            setRemoteScreenSharing(false);
-          });
-          call.on('error', () => {
-            setMediaNotice('Peer media session ended or peer is unreachable.');
-          });
-        } catch {
-          setMediaNotice('Unable to place WebRTC media call to remote peer.');
-        }
-      }
+      await invitePeerToActiveCall(peerId);
     },
-    [acquireLocalMedia, upsertConnection, wireDataConnection]
+    [acquireLocalMedia, invitePeerToActiveCall]
   );
 
   const answerIncomingCall = useCallback(async () => {
@@ -962,25 +1591,20 @@ export function usePeerEngine({
     pendingIncomingCallRef.current = null;
     setIncomingCall(null);
 
-    const stream = await acquireLocalMedia(true, true);
+    const stream = localStreamRef.current || (await acquireLocalMedia(true, true));
     localStreamRef.current = stream;
     setLocalStream(stream);
-    setActiveCallPeerId(call.peer);
-    mediaCallRef.current = call;
-
-    upsertConnection(call.peer, {
-      state: 'connected',
-      mediaActive: true,
-    });
+    if (!activeCallPeerIdRef.current) {
+      setActiveCallPeerId(call.peer);
+    }
 
     call.answer(stream);
-    call.on('stream', (remote) => {
-      setRemoteStream(remote);
-    });
-    call.on('close', () => {
-      endCall();
-    });
-  }, [acquireLocalMedia, endCall, upsertConnection]);
+    wireMediaCallEvents(call);
+    if (!dataConnsRef.current.get(call.peer)?.open && peerRef.current && !peerRef.current.destroyed) {
+      const dc = peerRef.current.connect(call.peer, { reliable: true });
+      wireDataConnection(dc);
+    }
+  }, [acquireLocalMedia, wireDataConnection, wireMediaCallEvents]);
 
   const declineIncomingCall = useCallback(() => {
     pendingIncomingCallRef.current?.close();
@@ -997,7 +1621,10 @@ export function usePeerEngine({
       });
     }
     setAudioMuted(nextMuted);
-  }, [audioMuted]);
+    if (activeCallPeerIdRef.current) {
+      sendMeetingSignal(nextMuted ? 'audio-mute' : 'audio-unmute');
+    }
+  }, [audioMuted, sendMeetingSignal]);
 
   const toggleVideo = useCallback(() => {
     const stream = localStreamRef.current;
@@ -1008,7 +1635,10 @@ export function usePeerEngine({
       });
     }
     setVideoMuted(nextMuted);
-  }, [videoMuted]);
+    if (activeCallPeerIdRef.current) {
+      sendMeetingSignal(nextMuted ? 'video-off' : 'video-on');
+    }
+  }, [sendMeetingSignal, videoMuted]);
 
   const switchAudioDevice = useCallback(
     async (deviceId: string) => {
@@ -1029,11 +1659,12 @@ export function usePeerEngine({
           });
           current.addTrack(newAudioTrack);
         }
-        const pc = (mediaCallRef.current as unknown as { peerConnection?: RTCPeerConnection })
-          ?.peerConnection;
-        if (pc) {
-          const sender = pc.getSenders().find((s) => s.track?.kind === 'audio');
-          if (sender) await sender.replaceTrack(newAudioTrack);
+        for (const call of mediaCallsRef.current.values()) {
+          const pc = (call as unknown as { peerConnection?: RTCPeerConnection })?.peerConnection;
+          if (pc) {
+            const sender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+            if (sender) await sender.replaceTrack(newAudioTrack);
+          }
         }
         setSelectedAudioDeviceId(deviceId);
       } catch {
@@ -1064,11 +1695,12 @@ export function usePeerEngine({
           setLocalStream(new MediaStream(current.getTracks()));
         }
         if (!screenSharing) {
-          const pc = (mediaCallRef.current as unknown as { peerConnection?: RTCPeerConnection })
-            ?.peerConnection;
-          if (pc) {
-            const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-            if (sender) await sender.replaceTrack(newVideoTrack);
+          for (const call of mediaCallsRef.current.values()) {
+            const pc = (call as unknown as { peerConnection?: RTCPeerConnection })?.peerConnection;
+            if (pc) {
+              const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+              if (sender) await sender.replaceTrack(newVideoTrack);
+            }
           }
         }
         setSelectedVideoDeviceId(deviceId);
@@ -1094,13 +1726,57 @@ export function usePeerEngine({
     [pushReaction, sendMeetingSignal]
   );
 
+  const toggleCaptions = useCallback(() => {
+    setCaptionsEnabled((prev) => !prev);
+  }, []);
+
+  const addManualNoteSegment = useCallback(
+    (rawText: string) => {
+      const text = clampString(rawText, 500);
+      if (!text) return;
+      const me = profileRef.current;
+      const selfId = activePeerId || me?.peerId || 'self';
+      const selfDisplay = me?.displayName || 'You';
+      const seg: CaptionSegment = {
+        id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        speakerPeerId: selfId,
+        speakerName: selfDisplay,
+        text,
+        timestampMs: Date.now(),
+        isFinal: true,
+      };
+      pushFinalCaption(seg);
+      if (activeCallPeerIdRef.current) {
+        broadcastToCallPeers({
+          type: 'caption',
+          id: seg.id,
+          senderPeerId: selfId,
+          senderName: selfDisplay,
+          sentAtMs: seg.timestampMs,
+          text: seg.text,
+          captionFinal: true,
+        });
+      }
+    },
+    [activePeerId, broadcastToCallPeers, pushFinalCaption]
+  );
+
+  const clearCaptions = useCallback(() => {
+    setCaptions([]);
+    setInterimCaption(null);
+  }, []);
+
+  const firstRemoteStream = remoteParticipants.find((p) => p.stream)?.stream || null;
+  const anyRemoteScreenSharing = remoteParticipants.some((p) => p.screenSharing);
+  const anyRemoteHandRaised = remoteParticipants.some((p) => p.handRaised);
+
   const toggleRecording = useCallback(() => {
     if (isRecording) {
       stopRecording();
       return;
     }
 
-    const sourceStream = screenStreamRef.current || remoteStream || localStreamRef.current;
+    const sourceStream = screenStreamRef.current || firstRemoteStream || localStreamRef.current;
     if (!sourceStream || typeof MediaRecorder === 'undefined') {
       setMediaNotice('Meeting recording is unavailable in this browser.');
       return;
@@ -1135,7 +1811,7 @@ export function usePeerEngine({
     } catch {
       setMediaNotice('Unable to start meeting recording for this stream.');
     }
-  }, [activeCallPeerId, isRecording, remoteStream, stopRecording]);
+  }, [activeCallPeerId, firstRemoteStream, isRecording, stopRecording]);
 
   return {
     signalingState,
@@ -1146,29 +1822,41 @@ export function usePeerEngine({
     incomingCall,
     activeCallPeerId,
     localStream,
-    remoteStream,
+    remoteStream: firstRemoteStream,
+    remoteParticipants,
     screenStream,
     audioMuted,
     videoMuted,
     screenSharing,
-    remoteScreenSharing,
+    remoteScreenSharing: anyRemoteScreenSharing,
     handRaised,
-    remoteHandRaised,
+    remoteHandRaised: anyRemoteHandRaised,
     reactions,
+    captionsEnabled,
+    captionsSupported,
+    captionLanguage,
+    captionsError,
+    captions,
+    interimCaption,
     audioDevices,
     videoDevices,
     selectedAudioDeviceId,
     selectedVideoDeviceId,
     isRecording,
     mediaNotice,
+    reconnectSignaling,
+    hydrateMessages,
     connectToPeer,
     disconnectPeer,
     pingPeer,
     sendTextMessage,
+    sendMeetingChatMessage,
     sendFileMessage,
+    sendMeetingFileMessage,
     broadcastWhiteboardPacket,
     startInstantMeeting,
     startVideoCall,
+    invitePeerToActiveCall,
     answerIncomingCall,
     declineIncomingCall,
     endCall,
@@ -1180,5 +1868,9 @@ export function usePeerEngine({
     toggleHandRaise,
     sendReaction,
     toggleRecording,
+    toggleCaptions,
+    setCaptionLanguage,
+    addManualNoteSegment,
+    clearCaptions,
   };
 }

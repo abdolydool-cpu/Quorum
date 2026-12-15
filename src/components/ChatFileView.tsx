@@ -80,6 +80,17 @@ export function ChatFileView({
     streamEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, activePeerId]);
 
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxImage(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxImage]);
+
   const handleSendSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePeerId || !draft.trim()) return;

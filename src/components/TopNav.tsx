@@ -64,7 +64,7 @@ export function TopNav({
 
   return (
     <>
-      <header className="sticky top-0 z-30 h-14 bg-white border-b border-[#E4E8F0] px-4 sm:px-6 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-[#DCE4F0] px-4 sm:px-6 flex items-center justify-between gap-4">
         {/* Zone 1: Minimal Workspace Trigger */}
         <div className="flex items-center gap-2.5 shrink-0">
           <button
@@ -80,10 +80,10 @@ export function TopNav({
             onClick={() => onSelectView('overview')}
             className="flex items-center gap-2.5 text-left cursor-pointer whitespace-nowrap shrink-0"
           >
-            <span className="w-7 h-7 rounded-lg bg-[#0B5CFF] text-white flex items-center justify-center shrink-0">
+            <span className="w-7 h-7 rounded-lg bg-[#0B5CFF] text-white flex items-center justify-center shadow-[0_4px_12px_-3px_rgba(11,92,255,0.45)] shrink-0">
               <Video className="w-4 h-4" />
             </span>
-            <span className="font-display text-sm font-semibold tracking-tight text-[#131619]">
+            <span className="font-display text-sm font-semibold tracking-tight text-[#0F172A]">
               Quorum Workspace
             </span>
           </button>
@@ -144,8 +144,11 @@ export function TopNav({
                 {profile.displayName.slice(0, 2).toUpperCase()}
               </span>
             )}
-            <span className="hidden sm:inline text-xs font-medium text-[#131619] max-w-[120px] truncate">
+            <span className="hidden sm:inline text-xs font-medium text-[#0F172A] max-w-[120px] truncate">
               {profile.displayName}
+            </span>
+            <span className="hidden lg:inline text-xs font-mono text-[#64748B] tabular-nums">
+              {profile.peerId}
             </span>
           </button>
         </div>

@@ -205,6 +205,33 @@ service cloud.firestore {
       && data.createdAt is timestamp;
     }
 
+    // Entity 8: MeetingNoteDoc validation blueprint
+    function isValidMeetingNote(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'roomCode', 'title', 'summary', 'actionItems',
+        'transcript', 'participantCount', 'durationSeconds', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'roomCode', 'title', 'summary', 'actionItems',
+        'transcript', 'participantCount', 'durationSeconds', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId == userId
+      && isValidId(data.ownerId)
+      && isValidPeerId(data.roomCode)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.summary is string && data.summary.size() <= 3000
+      && data.actionItems is list && data.actionItems.size() <= 40
+      && (
+        data.actionItems.size() == 0
+        || (data.actionItems[0] is string && data.actionItems[0].size() <= 240)
+      )
+      && data.transcript is string && data.transcript.size() <= 12000
+      && data.participantCount is int && data.participantCount >= 1 && data.participantCount <= 10000
+      && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
     // Exact-email-hash directory lookup (non-enumerable, no raw email PII stored)
     match /emailDirectory/{emailHash} {
       allow get: if isValidEmailHash(emailHash) && isVerifiedUser();
@@ -357,6 +384,31 @@ service cloud.firestore {
           allow update: if false;
           allow delete: if isValidId(userId) && isValidId(boardId) && isValidId(elementId) && isOwner(userId) && userExists(userId) && boardExists(userId, boardId);
         }
+      }
+
+      match /meetingNotes/{noteId} {
+        allow get: if isValidId(userId) && isValidId(noteId) && isOwner(userId) && userExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(noteId)
+          && isOwner(userId)
+          && isValidMeetingNote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+        allow update: if isValidId(userId)
+          && isValidId(noteId)
+          && isOwner(userId)
+          && isValidMeetingNote(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'summary', 'actionItems', 'transcript',
+            'participantCount', 'durationSeconds', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(noteId) && isOwner(userId) && userExists(userId);
       }
     }
   }

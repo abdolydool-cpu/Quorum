@@ -2,7 +2,7 @@ name: Deploy Quorum to GitHub Pages
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "master"]
   workflow_dispatch:
 
 permissions:
@@ -23,9 +23,13 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: "22"
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+      - name: Run unit and rules tests
+        run: npx tsx --test src/utils/workspaceLogic.test.ts firestore.rules.test.ts
+      - name: Typecheck application
+        run: npm run lint
       - name: Build static bundle
         run: npm run build
       - name: Setup Pages

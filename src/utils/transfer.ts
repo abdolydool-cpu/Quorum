@@ -1,5 +1,7 @@
 import type { WhiteboardElement } from '../types/workspace';
-import { sanitizePeerId } from './validation';
+import { MAX_PEER_FILE_BYTES, sanitizePeerId } from './validation';
+
+export { MAX_PEER_FILE_BYTES };
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -58,14 +60,20 @@ export type PeerWirePacketType =
   | 'wb-add'
   | 'wb-remove'
   | 'wb-clear'
-  | 'meeting-signal';
+  | 'meeting-signal'
+  | 'caption'
+  | 'room-roster';
 
 export type MeetingSignalKind =
   | 'hand-raise'
   | 'hand-lower'
   | 'reaction'
   | 'screen-start'
-  | 'screen-stop';
+  | 'screen-stop'
+  | 'audio-mute'
+  | 'audio-unmute'
+  | 'video-off'
+  | 'video-on';
 
 export interface PeerWirePacket {
   type: PeerWirePacketType;
@@ -84,6 +92,8 @@ export interface PeerWirePacket {
   elementId?: string;
   signal?: MeetingSignalKind;
   reactionEmoji?: string;
+  captionFinal?: boolean;
+  rosterPeers?: Array<{ peerId: string; name: string; role?: string }>;
 }
 
 const VALID_PACKET_TYPES: ReadonlySet<string> = new Set([
@@ -96,16 +106,36 @@ const VALID_PACKET_TYPES: ReadonlySet<string> = new Set([
   'wb-remove',
   'wb-clear',
   'meeting-signal',
+  'caption',
+  'room-roster',
 ]);
 
 export function isPeerWirePacket(value: unknown): value is PeerWirePacket {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Partial<PeerWirePacket>;
-  return (
-    typeof candidate.type === 'string' &&
-    VALID_PACKET_TYPES.has(candidate.type) &&
-    typeof candidate.id === 'string' &&
-    typeof candidate.senderPeerId === 'string' &&
-    typeof candidate.sentAtMs === 'number'
-  );
+  if (
+    typeof candidate.type !== 'string' ||
+    !VALID_PACKET_TYPES.has(candidate.type) ||
+    typeof candidate.id !== 'string' ||
+    candidate.id.length > 128 ||
+    typeof candidate.senderPeerId !== 'string' ||
+    typeof candidate.sentAtMs !== 'number' ||
+    !Number.isFinite(candidate.sentAtMs)
+  ) {
+    return false;
+  }
+  if (candidate.type === 'file') {
+    if (
+      typeof candidate.fileSize === 'number' &&
+      (!Number.isFinite(candidate.fileSize) ||
+        candidate.fileSize < 0 ||
+        candidate.fileSize > MAX_PEER_FILE_BYTES)
+    ) {
+      return false;
+    }
+  }
+  if (candidate.type === 'room-roster' && !Array.isArray(candidate.rosterPeers)) {
+    return false;
+  }
+  return true;
 }

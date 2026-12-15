@@ -120,50 +120,50 @@ export function OverviewView({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Zoom-style 2x2 Quick Actions + Quick Join */}
         <section className="lg:col-span-5 space-y-6">
-          <div className="bg-white border border-[#E4E8F0] rounded-2xl p-6 space-y-6">
+          <div className="bg-white border border-[#DCE4F0] rounded-2xl p-6 shadow-[0_14px_40px_-24px_rgba(15,23,42,0.14)] space-y-6">
             <div className="grid grid-cols-2 gap-5 max-w-xs mx-auto sm:max-w-none">
               <button
                 type="button"
                 onClick={() => onNavigate('call')}
-                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F6F8FB] transition-colors cursor-pointer"
+                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F5F8FD] transition-colors cursor-pointer"
               >
-                <span className="w-16 h-16 rounded-2xl bg-[#FF742E] group-hover:bg-[#EA611C] text-white flex items-center justify-center transition-colors">
+                <span className="w-16 h-16 rounded-2xl bg-[#FF742E] group-hover:bg-[#EA611C] text-white flex items-center justify-center shadow-[0_10px_24px_-8px_rgba(255,116,46,0.6)] transition-transform duration-150 group-hover:-translate-y-0.5">
                   <Video className="w-7 h-7" />
                 </span>
-                <span className="text-xs font-medium text-[#131619]">New Meeting</span>
+                <span className="text-xs font-medium text-[#0F172A]">New Meeting</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => joinInputRef.current?.focus()}
-                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F6F8FB] transition-colors cursor-pointer"
+                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F5F8FD] transition-colors cursor-pointer"
               >
-                <span className="w-16 h-16 rounded-2xl bg-[#0B5CFF] group-hover:bg-[#004AD9] text-white flex items-center justify-center transition-colors">
+                <span className="w-16 h-16 rounded-2xl bg-[#0B5CFF] group-hover:bg-[#004AD9] text-white flex items-center justify-center shadow-[0_10px_24px_-8px_rgba(11,92,255,0.5)] transition-transform duration-150 group-hover:-translate-y-0.5">
                   <Plus className="w-7 h-7" />
                 </span>
-                <span className="text-xs font-medium text-[#131619]">Join</span>
+                <span className="text-xs font-medium text-[#0F172A]">Join</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onNavigate('schedule')}
-                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F6F8FB] transition-colors cursor-pointer"
+                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F5F8FD] transition-colors cursor-pointer"
               >
-                <span className="w-16 h-16 rounded-2xl bg-[#0B5CFF] group-hover:bg-[#004AD9] text-white flex items-center justify-center transition-colors">
+                <span className="w-16 h-16 rounded-2xl bg-[#0B5CFF] group-hover:bg-[#004AD9] text-white flex items-center justify-center shadow-[0_10px_24px_-8px_rgba(11,92,255,0.5)] transition-transform duration-150 group-hover:-translate-y-0.5">
                   <Calendar className="w-7 h-7" />
                 </span>
-                <span className="text-xs font-medium text-[#131619]">Schedule</span>
+                <span className="text-xs font-medium text-[#0F172A]">Schedule</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onNavigate('whiteboard')}
-                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F6F8FB] transition-colors cursor-pointer"
+                className="group flex flex-col items-center gap-2.5 p-3 rounded-xl hover:bg-[#F5F8FD] transition-colors cursor-pointer"
               >
-                <span className="w-16 h-16 rounded-2xl bg-[#0B5CFF] group-hover:bg-[#004AD9] text-white flex items-center justify-center transition-colors">
+                <span className="w-16 h-16 rounded-2xl bg-[#0B5CFF] group-hover:bg-[#004AD9] text-white flex items-center justify-center shadow-[0_10px_24px_-8px_rgba(11,92,255,0.5)] transition-transform duration-150 group-hover:-translate-y-0.5">
                   <PenTool className="w-7 h-7" />
                 </span>
-                <span className="text-xs font-medium text-[#131619]">Whiteboards</span>
+                <span className="text-xs font-medium text-[#0F172A]">Whiteboards</span>
               </button>
             </div>
 
@@ -223,13 +223,13 @@ export function OverviewView({
 
         {/* Right: Zoom-style Clock + Upcoming Schedule & Online Contacts */}
         <section className="lg:col-span-7 space-y-6">
-          <div className="bg-white border border-[#E4E8F0] rounded-2xl overflow-hidden">
-            <div className="bg-[#F0F5FC] border-b border-[#E4E8F0] px-6 py-5 flex items-center justify-between gap-4">
+          <div className="bg-white border border-[#DCE4F0] rounded-2xl overflow-hidden shadow-[0_14px_40px_-24px_rgba(15,23,42,0.14)]">
+            <div className="bg-gradient-to-br from-[#EEF4FF] via-[#F7FAFF] to-[#E6EFFC] border-b border-[#DCE4F0] px-6 py-5 flex items-center justify-between gap-4">
               <div>
-                <p className="font-display text-3xl font-semibold text-[#131619] tabular-nums">
+                <p className="font-display text-4xl font-semibold tracking-tight text-[#0F172A] tabular-nums">
                   {clockLabel}
                 </p>
-                <p className="text-xs text-[#5B6472] mt-0.5">{dateLabel}</p>
+                <p className="text-xs text-[#475569] mt-1">{dateLabel}</p>
               </div>
               <button
                 type="button"

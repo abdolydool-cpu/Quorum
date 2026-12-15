@@ -23,6 +23,7 @@ interface ConnectionsDashboardProps {
   signalingError: string | null;
   connections: ActivePeerConnection[];
   contacts: PeerContact[];
+  onReconnectSignaling: () => void;
   onConnectPeer: (peerId: string, meta?: { name?: string; role?: string }) => void;
   onDisconnectPeer: (peerId: string) => void;
   onPingPeer: (peerId: string) => void;
@@ -47,6 +48,7 @@ export function ConnectionsDashboard({
   signalingError,
   connections,
   contacts,
+  onReconnectSignaling,
   onConnectPeer,
   onDisconnectPeer,
   onPingPeer,
@@ -119,6 +121,8 @@ export function ConnectionsDashboard({
       setFormNotice(`Added ${entry.displayName} (${entry.peerId}).`);
       setEmailInput('');
       setEmailNotesInput('');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to find or add user right now.');
     } finally {
       setSubmitting(false);
     }
@@ -153,6 +157,8 @@ export function ConnectionsDashboard({
       setNameInput('');
       setRoleInput('');
       setNotesInput('');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to add contact right now.');
     } finally {
       setSubmitting(false);
     }
@@ -246,6 +252,16 @@ export function ConnectionsDashboard({
             >
               {copiedId ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
+            {signalingState === 'offline' && (
+              <button
+                type="button"
+                onClick={onReconnectSignaling}
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-[#0B5CFF] bg-[#EBF3FF] hover:bg-[#DCEAFE] rounded cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Reconnect</span>
+              </button>
+            )}
           </div>
         </div>
 

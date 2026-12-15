@@ -24,6 +24,7 @@ test('firestore rules enforce validation helpers, immutable createdAt, terminal 
   assert.match(rules, /function isValidChatRecord/);
   assert.match(rules, /function isValidWhiteboard/);
   assert.match(rules, /function isValidWhiteboardElement/);
+  assert.match(rules, /function isValidMeetingNote/);
   assert.match(rules, /existing\(\)\.status != 'completed'/);
   assert.match(rules, /userExists\(userId\)/);
   assert.match(rules, /boardExists\(userId, boardId\)/);

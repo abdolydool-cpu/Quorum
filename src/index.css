@@ -10,12 +10,21 @@
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #f6f8fb;
-    color: #131619;
+    background-color: #f5f8fd;
+    color: #0f172a;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #0b5cff;
+    outline-offset: 2px;
   }
 }
 
@@ -25,4 +34,17 @@
 
 .text-balance {
   text-wrap: balance;
+}
+
+.bg-dot-grid {
+  background-color: #ffffff;
+  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.bg-workspace-canvas {
+  background-color: #f5f8fd;
+  background-image:
+    radial-gradient(ellipse 75% 55% at 80% 10%, rgba(11, 92, 255, 0.09), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 10% 90%, rgba(255, 116, 46, 0.06), transparent 65%);
 }

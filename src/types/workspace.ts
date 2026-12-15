@@ -146,3 +146,49 @@ export interface WhiteboardElement {
   text: string;
   createdAtMs: number;
 }
+
+export interface RemoteParticipant {
+  peerId: string;
+  name: string;
+  role: string;
+  stream: MediaStream | null;
+  audioMuted: boolean;
+  videoMuted: boolean;
+  screenSharing: boolean;
+  handRaised: boolean;
+  joinedAtMs: number;
+}
+
+export interface CaptionSegment {
+  id: string;
+  speakerPeerId: string;
+  speakerName: string;
+  text: string;
+  timestampMs: number;
+  isFinal: boolean;
+}
+
+export interface ActionItemEntry {
+  id: string;
+  text: string;
+  assignee: string;
+  done: boolean;
+}
+
+export interface MeetingNote {
+  id: string;
+  ownerId: string;
+  roomCode: string;
+  title: string;
+  summary: string;
+  keyPoints: string[];
+  actionItems: ActionItemEntry[];
+  decisions: string[];
+  questions: string[];
+  transcript: string;
+  participantNames: string[];
+  participantCount: number;
+  durationSeconds: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}

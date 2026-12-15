@@ -84,11 +84,11 @@ export function OnboardingProfileScreen({
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F8FB] flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white border border-[#E4E8F0] rounded-2xl p-7 space-y-6">
+    <div className="min-h-screen bg-workspace-canvas flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white border border-[#DCE4F0] rounded-2xl p-7 shadow-[0_22px_54px_-24px_rgba(15,23,42,0.18)] space-y-6">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#0B5CFF] text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[#0B5CFF] text-white flex items-center justify-center shadow-[0_6px_16px_-4px_rgba(11,92,255,0.45)] shrink-0">
               <Video className="w-4 h-4" />
             </div>
             <div>
@@ -255,7 +255,7 @@ export function OnboardingProfileScreen({
           <button
             type="submit"
             disabled={submitting}
-            className="w-full py-2.5 text-sm font-medium text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+            className="w-full py-3 text-sm font-semibold text-white bg-[#0B5CFF] hover:bg-[#004AD9] rounded-xl shadow-[0_10px_24px_-8px_rgba(11,92,255,0.5)] transition-all cursor-pointer disabled:opacity-60"
           >
             {submitting ? 'Saving...' : 'Continue to Quorum Workspace'}
           </button>

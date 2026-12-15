@@ -9,14 +9,11 @@ A lightweight, GitHub-Pages-compatible peer-to-peer workspace for video calling,
 - **Class Scheduling & Reminders**: Schedule classes with custom reminder lead times, live countdowns, in-app + browser desktop notifications, and `.ics` calendar export.
 - **Rich P2P Chat & File Transfer**: Send real-time text, images (with inline preview), and files over PeerJS `DataConnection` with transfer metadata and instant downloads.
 
-## Local Development & GitHub Pages
-```bash
-npm install --legacy-peer-deps
-npm run dev
-```
+## Publishing to GitHub Pages (No Commands Required)
 
-To build for GitHub Pages (`./dist` uses relative `./` asset paths):
-```bash
-npm run build
-```
-In your repository's **Settings → Pages**, set **Source** to **GitHub Actions** (the repo must be public on a free plan), then push to `main` to deploy automatically with `.github/workflows/deploy.yml`.
+1. Upload or push this repository to GitHub.
+2. In your GitHub repository, open **Settings → Pages**:
+   - **Fastest (Zero-Build Branch Deploy)**: Under **Source**, choose **Deploy from a branch**, select **`main`** and folder **`/docs`**, then click **Save**. The pre-built static app in `./docs` goes live immediately with no terminal commands or CI setup.
+   - **Auto-Rebuild on Source Edits**: Under **Source**, choose **GitHub Actions**. Any push or web-editor commit to `main` or `master` automatically builds `./dist` and deploys via `.github/workflows/deploy.yml`.
+3. In Firebase Console (**Authentication → Settings → Authorized domains**), add your `<username>.github.io` domain once so Google Sign-In works on your GitHub Pages URL.
+
